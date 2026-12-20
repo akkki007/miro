@@ -1,0 +1,10 @@
+{
+  "name": "demo-repo",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Fixture repo with deliberately planted flaky tests for Night Shift to find and fix.",
+  "scripts": {
+    "test": "vitest run"
+  }
+}
