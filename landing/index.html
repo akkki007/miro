@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#ffffff" />
+    <title>Miro — flaky tests, fixed overnight</title>
+    <meta
+      name="description"
+      content="Miro is a team of AI agents that reruns your test suite overnight, finds the flaky tests, fixes them and proves every fix before you wake up."
+    />
+    <link rel="icon" type="image/png" sizes="64x64" href="/img/favicon.png" />
+    <link rel="apple-touch-icon" href="/img/apple-touch-icon.png" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Figtree:wght@600;700&family=Inter:opsz,wght@14..32,100..900&display=swap"
+    />
+    <link rel="stylesheet" href="/assets/styles.css" />
+    <script src="/js/main.js" defer></script>
+  </head>
+
+  <body class="bg-white text-ink antialiased">
+
+    <main
+      class="min-h-screen bg-white px-4 pt-[86px] pb-[107px] [--gutter:70.6px] max-sm:px-3 max-sm:pt-6 max-sm:pb-12 max-sm:[--gutter:24px]"
+    >
+      <article
+        class="card-shadow relative isolate mx-auto w-full max-w-[600px] overflow-hidden rounded-[20px] bg-surface max-sm:rounded-2xl"
+      >
+        <!-- Hero -->
+        <section class="relative h-[464px] border-b border-line max-sm:h-auto max-sm:pb-10">
+          <div class="hero-bg pointer-events-none absolute inset-x-0 top-0 h-[340px]" aria-hidden="true"></div>
+          <div class="hero-guides pointer-events-none absolute inset-x-0 top-0 h-[250px]" aria-hidden="true"></div>
+
+          <header class="relative flex h-12 items-center justify-center">
+            <a class="focus-ring -ml-[0.5px] mt-[2.5px] inline-flex items-center gap-[7px] text-white no-underline" href="/" aria-label="Miro home">
+              <img class="block size-[22px] rounded-full ring-1 ring-white/20" src="/img/logo.png" width="22" height="22" alt="" />
+              <span class="-translate-y-px font-brand text-[19.5px] leading-none font-semibold tracking-[-0.02em]">miro</span>
+            </a>
+          </header>
+
+          <div class="relative pr-[calc(var(--gutter)_+_1.4px)] pl-(--gutter)">
+            <h1
+              class="mt-[44.8px] text-[28px] leading-[31.3px] font-normal tracking-[-0.041em] text-white [font-variation-settings:'opsz'_32] max-sm:text-2xl max-sm:leading-7"
+            >
+              <span class="block whitespace-nowrap max-sm:whitespace-normal">Your flaky tests, fixed overnight.</span>
+              <span class="block whitespace-nowrap text-[#b9dbff] max-sm:whitespace-normal">Every fix proven by 200 reruns.</span>
+            </h1>
+
+            <p class="mt-[86.75px] text-[15px] leading-[22.7px] tracking-[-0.0087em] text-ink max-sm:mt-[72px]">
+              Miro is a team of AI agents that works the night shift on your test suite. It reruns your tests hundreds of
+              times, finds the ones that fail at random, and fixes them.
+            </p>
+            <p class="mt-[14.25px] text-[14px] leading-[22.7px] tracking-[-0.0085em] text-ink-2">
+              Every fix must pass 200 reruns, and fixes that only hide the problem are rejected. You approve the pull requests in the morning.
+            </p>
+
+            <a
+              class="btn-3d group focus-ring mt-[21.7px] inline-flex h-[34px] items-center gap-[9px] rounded-[9px] border border-[#306bca] pt-0 pr-3 pb-[2.5px] pl-[14px] text-[12px] leading-[normal] font-medium tracking-[0.005em] text-white no-underline"
+              href="https://github.com/akkki007/miro"
+              data-link="repo"
+            >
+              <span>View on GitHub</span>
+              <svg class="block size-[13px] flex-none transition-transform duration-150 group-hover:translate-x-0.5" viewBox="0 0 16 16" aria-hidden="true">
+                <path d="M2.5 8h11M9 3.5 13.5 8 9 12.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+            </a>
+          </div>
+        </section>
+
+        <!-- Customer impact -->
+        <section class="relative h-[421px] pt-[43.7px] max-sm:h-auto max-sm:pb-10">
+          <div class="relative pr-[calc(var(--gutter)_+_1.4px)] pl-(--gutter)">
+            <h2 class="text-[20px] leading-[26px] font-normal tracking-[-0.014em] text-[#1c1c1e] [font-variation-settings:'opsz'_28]">
+              What the night shift caught in our demo repo
+            </h2>
+            <p class="mt-[14px] text-[14px] leading-[22.7px] tracking-[-0.0085em] text-ink-2">
+              We planted <strong class="font-medium text-[#2a2a2c]">7</strong> flaky tests among
+              <strong class="font-medium text-[#2a2a2c]">23</strong> stable ones. Fifty shuffled reruns caught every one, with no false alarms.
+            </p>
+
+            <div class="relative mt-[23.3px]">
+              <div class="stats-glow pointer-events-none absolute -top-[34px] -left-10 h-[160px] w-[300px] opacity-55 blur-[14px]" aria-hidden="true"></div>
+              <dl class="stats-shadow relative m-0 grid h-[120.5px] grid-cols-[1fr_1px_1fr] rounded-[14px] bg-white max-sm:h-auto max-sm:grid-cols-1">
+                <div class="m-0 px-[22px] pt-[18.8px] max-sm:pb-[18px]">
+                  <dt class="flex items-center text-[28px] leading-9 font-[450] tracking-[-0.011em] whitespace-nowrap text-[#1c1c1e] [font-variation-settings:'opsz'_32]">7 of 7</dt>
+                  <dd class="mt-[1.7px] text-[14px] leading-[22px] tracking-[-0.01em] text-[#3b3a3f]">planted flaky tests caught</dd>
+                </div>
+                <div class="mt-5 mb-[22px] bg-[#ececec] max-sm:mx-[22px] max-sm:my-0 max-sm:h-px" aria-hidden="true"></div>
+                <div class="m-0 px-[22px] pt-[18.8px] max-sm:pb-[18px]">
+                  <dt class="flex items-center text-[28px] leading-9 font-[450] tracking-[-0.011em] whitespace-nowrap text-[#1c1c1e] [font-variation-settings:'opsz'_32]">8–30%</dt>
+                  <dd class="mt-[1.7px] text-[14px] leading-[22px] tracking-[-0.01em] text-[#3b3a3f]">how often those tests failed</dd>
+                  <dd class="mt-[5px] text-[10.5px] leading-4 text-[#727274]">Demo repo, 50 shuffled reruns</dd>
+                </div>
+              </dl>
+            </div>
+
+            <p class="mt-[43.25px] text-center text-[10.5px] leading-4 tracking-[0.006em] text-ink-3">Built for the Night Shift hackathon with</p>
+
+            <!-- Tool names as plain text. -->
+            <div
+              class="mt-[21.7px] flex h-5 items-center justify-between pr-[7px] pl-[7.5px] text-[13.5px] leading-none font-semibold tracking-[-0.02em] text-[#4a494e] max-sm:h-auto max-sm:flex-wrap max-sm:justify-center max-sm:gap-x-6 max-sm:gap-y-4"
+            >
+              <span>Tirion</span>
+              <span>Omega</span>
+              <span>SonarQube</span>
+              <span>Vitest</span>
+              <span>TypeScript</span>
+            </div>
+          </div>
+        </section>
+
+        <!-- Footer -->
+        <footer class="relative h-[299px] border-t border-[#e9e9e9] bg-white max-sm:h-[260px]">
+          <div class="pointer-events-none absolute inset-x-0 -top-px bottom-0 overflow-hidden" aria-hidden="true">
+            <span class="absolute top-0 left-[calc(35/600*100%)] block h-full w-px bg-[#efefef]"></span>
+            <span class="absolute top-0 left-1/2 block h-full w-px bg-[#ececec]"></span>
+            <span class="absolute top-0 left-[calc(565/600*100%)] block h-full w-px bg-[#efefef]"></span>
+            <span class="absolute top-0 left-[calc(370.6/600*100%)] block h-[130px] w-px bg-[#f1f1f1] max-sm:hidden"></span>
+            <span class="absolute top-0 left-[calc(435.3/600*100%)] block h-[130px] w-px bg-[#f1f1f1] max-sm:hidden"></span>
+            <span class="absolute top-0 left-[calc(500/600*100%)] block h-[130px] w-px bg-[#f1f1f1] max-sm:hidden"></span>
+            <span class="absolute top-[65.5px] left-1/2 block h-px w-[calc(265/600*100%)] bg-[#f0f0f0] max-sm:hidden"></span>
+            <span class="absolute top-[129.5px] left-0 block h-px w-full bg-[#f2f2f2] max-sm:top-[110px]"></span>
+            <span class="absolute top-[264px] left-0 block h-px w-full bg-[#ececec] max-sm:top-[236px]"></span>
+            <span class="absolute top-0 left-[calc(35/600*100%)] aspect-square w-[calc(265/600*100%)] -translate-y-1/2 rounded-full border border-dashed border-[#e6e6e6]"></span>
+            <span class="cta-glow absolute top-[18px] left-[calc(167.5/600*100%_-_65px)] size-[130px] rounded-full opacity-55 blur-[6px]"></span>
+            <span class="absolute top-[127.5px] left-[calc(50%_-_2px)] size-[5px] rounded-[1px] bg-[#dcdcdc] max-sm:hidden"></span>
+            <img class="absolute top-[146px] left-[calc(432.5/600*100%_-_52px)] block size-[104px] rounded-full opacity-90 max-sm:hidden" src="/img/logo.png" width="104" height="104" alt="" />
+          </div>
+
+          <a
+            class="btn-outline focus-ring absolute top-[50px] left-[calc(167.5/600*100%)] inline-flex h-[30px] w-[89px] -translate-x-1/2 items-center justify-center rounded-[6px] bg-white text-[11.5px] leading-[normal] font-medium tracking-[0.0075em] text-[#1d1d1f] no-underline max-sm:top-10"
+            href="https://github.com/akkki007/miro#run-it"
+            data-link="getStarted"
+            >Get started</a
+          >
+
+          <address class="absolute top-[161px] left-(--gutter) text-[11px] leading-[15.85px] tracking-[-0.009em] text-[#86868a] not-italic max-sm:top-[136px]">
+            Miro · Night Shift hackathon project.<br />
+            Detection works today.<br />
+            Fixing and review are in progress.
+          </address>
+          <p class="absolute top-[215.1px] left-(--gutter) text-[11px] leading-4 tracking-[0.005em] text-[#77767c] max-sm:top-[192px]">
+            <a
+              class="focus-ring underline decoration-[rgb(110_109_115/0.6)] decoration-[0.7px] underline-offset-[2.5px] hover:text-[#1d1d1f]"
+              href="https://github.com/akkki007/miro"
+              data-link="repo"
+              >Source code</a
+            ><span class="mx-[7.5px]" aria-hidden="true">·</span
+            ><a
+              class="focus-ring underline decoration-[rgb(110_109_115/0.6)] decoration-[0.7px] underline-offset-[2.5px] hover:text-[#1d1d1f]"
+              href="https://github.com/akkki007/miro/issues"
+              data-link="issues"
+              >Report an issue</a
+            >
+          </p>
+        </footer>
+      </article>
+    </main>
+  </body>
+</html>

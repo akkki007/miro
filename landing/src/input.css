@@ -1,0 +1,136 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-brand: "Figtree", "Inter", sans-serif;
+
+  --color-ink: #171717;
+  --color-ink-2: #444446;
+  --color-ink-3: #78787a;
+  --color-line: #ebebeb;
+  --color-surface: #f7f7f7;
+}
+
+@layer base {
+  html {
+    color-scheme: light;
+  }
+  body {
+    text-rendering: optimizeLegibility;
+  }
+}
+
+/*
+ * Multi-layer gradients and shadows that would be unreadable as utility
+ * classes. Measurements come from the design reference on a 600px card.
+ */
+@layer components {
+  .card-shadow {
+    box-shadow:
+      0 0 0 1px rgb(0 0 0 / 0.055),
+      0 1px 2px rgb(0 0 0 / 0.03),
+      0 6px 16px -8px rgb(0 0 0 / 0.06);
+  }
+
+  .hero-bg {
+    background:
+      /* soft white cloud under the gradient */
+      radial-gradient(58% 70px at 50% 262px, #fff 0%, rgb(255 255 255 / 0.85) 45%, rgb(255 255 255 / 0) 100%),
+      /* lavender haze at the fade line */
+      radial-gradient(52% 36px at 50% 212px, rgb(236 232 255 / 0.9) 0%, rgb(236 232 255 / 0) 100%),
+      /* bright electric core behind the headline */
+      radial-gradient(48% 64px at 50% 128px, rgb(48 116 255 / 0.85) 0%, rgb(48 116 255 / 0) 100%),
+      linear-gradient(
+        180deg,
+        #060e21 0px,
+        #060e21 47px,
+        #0a1d47 52px,
+        #082866 69px,
+        #08368c 86px,
+        #0b43b3 103px,
+        #0c50da 120px,
+        #2665e6 138px,
+        #497dea 155px,
+        #6a93eb 172px,
+        #92b0ee 189px,
+        #bdcff7 207px,
+        #e6ecf8 224px,
+        #fbfbf9 241px,
+        #f9f9f9 258px,
+        #f7f7f7 300px
+      );
+  }
+
+  .hero-guides {
+    background:
+      linear-gradient(rgb(255 255 255 / 0.075), rgb(255 255 255 / 0.075)) 0 47.5px / 100% 1px no-repeat,
+      linear-gradient(rgb(255 255 255 / 0.07), rgb(255 255 255 / 0.07)) calc(35 / 600 * 100%) 0 / 1px 100% no-repeat,
+      linear-gradient(rgb(255 255 255 / 0.07), rgb(255 255 255 / 0.07)) calc(565 / 600 * 100% + 1px) 0 / 1px 100%
+        no-repeat;
+    mask-image: linear-gradient(180deg, #000 0, #000 140px, transparent 235px);
+  }
+
+  /* 3D primary button: sheen on top, darker lip at the bottom, soft outer ring. */
+  .btn-3d {
+    background: linear-gradient(180deg, #5393f8 0px, #3b82f6 5px);
+    box-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 0.22),
+      inset 0 -3px 0 #2a5cb3,
+      inset 0 -4.5px 1.5px rgb(36 92 190 / 0.45),
+      0 0 0 4px rgb(10 10 10 / 0.055),
+      0 1px 2px rgb(17 45 105 / 0.12);
+    transition:
+      filter 150ms ease,
+      transform 120ms ease,
+      box-shadow 120ms ease,
+      padding 120ms ease;
+  }
+  .btn-3d:hover {
+    filter: brightness(1.05);
+  }
+  .btn-3d:active {
+    transform: translateY(1.5px);
+    padding-bottom: 1px;
+    box-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 0.18),
+      inset 0 -1.5px 0 #2a5cb3,
+      0 0 0 4px rgb(10 10 10 / 0.055);
+  }
+
+  .btn-outline {
+    box-shadow:
+      0 0 0 1px rgb(0 0 0 / 0.075),
+      0 1px 2px rgb(0 0 0 / 0.04);
+    transition: box-shadow 150ms ease;
+  }
+  .btn-outline:hover {
+    box-shadow:
+      0 0 0 1px rgb(0 0 0 / 0.14),
+      0 2px 4px rgb(0 0 0 / 0.07);
+  }
+
+  .stats-shadow {
+    box-shadow:
+      0 0 0 1px rgb(0 0 0 / 0.025),
+      0 1px 3px rgb(0 0 0 / 0.05),
+      0 4px 12px -2px rgb(0 0 0 / 0.05);
+  }
+
+  .stats-glow {
+    background:
+      radial-gradient(40% 45% at 30% 55%, rgb(255 170 190 / 0.45), rgb(255 170 190 / 0) 100%),
+      radial-gradient(40% 40% at 55% 30%, rgb(190 170 255 / 0.5), rgb(190 170 255 / 0) 100%),
+      radial-gradient(35% 40% at 80% 25%, rgb(150 200 255 / 0.45), rgb(150 200 255 / 0) 100%);
+  }
+
+  .cta-glow {
+    background:
+      radial-gradient(closest-side at 58% 52%, rgb(120 150 255 / 0.24), rgb(120 150 255 / 0) 100%),
+      radial-gradient(closest-side at 40% 45%, rgb(200 160 255 / 0.18), rgb(200 160 255 / 0) 100%);
+  }
+
+  .focus-ring:focus-visible {
+    outline: 2px solid #2c78f6;
+    outline-offset: 2px;
+  }
+}

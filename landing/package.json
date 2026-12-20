@@ -1,0 +1,15 @@
+{
+  "name": "miro-landing",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Landing page for Miro, the Night Shift flaky-test hunter: static HTML, Tailwind CSS and vanilla JS.",
+  "scripts": {
+    "build": "rm -rf dist && mkdir -p dist/assets && cp index.html dist/ && cp -r js img dist/ && tailwindcss -i src/input.css -o dist/assets/styles.css --minify",
+    "dev": "tailwindcss -i src/input.css -o dist/assets/styles.css --watch",
+    "preview": "npm run build && npx --yes serve@14 dist -l 4173"
+  },
+  "devDependencies": {
+    "@tailwindcss/cli": "^4.3.5",
+    "tailwindcss": "^4.3.5"
+  }
+}

@@ -70,8 +70,24 @@ Model keys go in `.env` (see `.env.example`). Never commit real keys.
 src/            Night Shift code (tools, config, scripts)
 demo-repo/      Fixture repo with deliberately flaky tests (not analysed by SonarQube)
 docs/           Demo answer key, kept away from the agents
+landing/        Landing page (static HTML, Tailwind CSS, vanilla JS)
 logs/ reports/  Run logs and morning reports
 ```
+
+## Landing page
+
+`landing/` is a standalone static site: `index.html`, Tailwind CSS v4 and one
+small script. It has its own `package.json` and is not part of the root
+workspace, the CI test run or the SonarQube analysis.
+
+```bash
+cd landing
+npm install
+npm run preview   # builds to landing/dist and serves http://localhost:4173
+```
+
+To host it on Vercel, import this repo and set the project's Root Directory to
+`landing`. `landing/vercel.json` sets the build command and output folder.
 
 ## SonarQube Cloud setup
 
