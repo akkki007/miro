@@ -29,3 +29,20 @@ export function summarize(runs: TestResult[][]): FlakinessStat[] {
     .map((s) => ({ ...s, failureRate: s.failures / s.runs, flaky: s.failures > 0 && s.failures < s.runs }))
     .sort((a, b) => b.failureRate - a.failureRate || a.id.localeCompare(b.id));
 }
+
+/** Combines per-batch stats into one table, as if every run had been summarized together. */
+export function mergeStats(groups: FlakinessStat[][]): FlakinessStat[] {
+  const merged = new Map<string, FlakinessStat>();
+  for (const group of groups) {
+    for (const s of group) {
+      const m = merged.get(s.id) ?? { id: s.id, runs: 0, failures: 0, failureRate: 0, flaky: false };
+      m.runs += s.runs;
+      m.failures += s.failures;
+      m.sampleFailure ??= s.sampleFailure;
+      merged.set(s.id, m);
+    }
+  }
+  return [...merged.values()]
+    .map((s) => ({ ...s, failureRate: s.failures / s.runs, flaky: s.failures > 0 && s.failures < s.runs }))
+    .sort((a, b) => b.failureRate - a.failureRate || a.id.localeCompare(b.id));
+}
