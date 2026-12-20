@@ -8,7 +8,14 @@ export default defineConfig({
     coverage: {
       provider: "v8",
       include: ["src/**/*.ts"],
-      exclude: ["src/**/*.test.ts", "src/**/__fixtures__/**", "src/flake-check.ts"],
+      // The two CLI entry scripts run as child processes (see crash.test.ts), which v8 coverage cannot see.
+      exclude: [
+        "src/**/*.test.ts",
+        "src/**/__fixtures__/**",
+        "src/**/testHelpers.ts",
+        "src/flake-check.ts",
+        "src/cli.ts",
+      ],
       reporter: ["text", "lcov"],
     },
   },
