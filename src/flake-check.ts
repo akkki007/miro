@@ -13,7 +13,7 @@ if (!Number.isInteger(runs) || runs <= 0) {
 }
 
 const runId = `flakecheck-${randomUUID().slice(0, 8)}`;
-const log = createLogger("logs/flake-check.jsonl");
+const log = createLogger("runs/flake-check.jsonl");
 log.append({ type: "flake_check.start", runId, runs, repoDir: config.repoDir });
 
 const all: TestResult[][] = [];

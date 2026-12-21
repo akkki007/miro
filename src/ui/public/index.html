@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#ffffff" />
+    <title>Miro — add your repo, wake up to proven fixes</title>
+    <link rel="icon" type="image/png" href="/img/favicon.png" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@600;700&family=Inter:opsz,wght@14..32,100..900&display=swap" />
+    <link rel="stylesheet" href="/app.css" />
+    <script src="/app.js" defer></script>
+  </head>
+  <body>
+    <main>
+      <article class="card">
+        <section class="hero">
+          <div class="hero-bg" aria-hidden="true"></div>
+          <div class="hero-guides" aria-hidden="true"></div>
+          <header class="topbar">
+            <a class="brand" href="/" aria-label="Miro home"><img src="/img/logo.png" width="22" height="22" alt="" /><span>miro</span></a>
+            <nav class="nav" aria-label="Sections">
+              <a href="#repos">Repositories</a>
+              <a href="#services">Services</a>
+            </nav>
+          </header>
+          <div class="hero-body">
+            <h1>Add your repo.<em>Wake up to proven fixes.</em></h1>
+            <p class="lede">Point Miro at a project and the night shift takes over. It reruns your tests, finds the ones that fail at random, and fixes them.</p>
+            <p class="sub">Every fix must pass 200 reruns, and fixes that only hide the problem are rejected. You approve the pull requests in the morning.</p>
+            <form class="add" id="add-form" autocomplete="off">
+              <input class="field" id="source" name="source" type="text" spellcheck="false" placeholder="https://github.com/you/project  or  /path/to/project" aria-label="Repository URL or local path" required />
+              <button class="btn-3d" id="add-btn" type="submit"><span>Add repository</span>
+                <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 8h11M9 3.5 13.5 8 9 12.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" /></svg>
+              </button>
+            </form>
+            <p class="hint">Public https git URLs are cloned for you. Local folders are used in place. Node projects tested with Vitest.</p>
+            <p class="error" id="add-error" role="alert" hidden></p>
+          </div>
+        </section>
+
+        <section class="block" id="repos">
+          <p class="eyebrow">Your repositories</p>
+          <h2>Ready for tonight</h2>
+          <div class="stack" id="repo-list" aria-live="polite"></div>
+        </section>
+
+        <section class="block" id="services">
+          <p class="eyebrow">Our services</p>
+          <h2>What the night shift does</h2>
+          <p class="sub">Six steps, each one saved as it finishes. If the machine dies mid-run, resume picks up at the last saved step.</p>
+          <div class="services" id="service-list"></div>
+          <p class="partners">Built for the Night Shift hackathon with</p>
+          <div class="tools"><span>Tirion</span><span>Omega</span><span>SonarQube</span><span>Vitest</span><span>TypeScript</span></div>
+        </section>
+
+        <footer>
+          <span class="g" style="top:0;left:35px;width:1px;height:100%"></span>
+          <span class="g" style="top:0;left:50%;width:1px;height:100%;background:#ececec"></span>
+          <span class="g" style="top:0;right:35px;width:1px;height:100%"></span>
+          <span class="g" style="top:129px;left:0;width:100%;height:1px;background:#f2f2f2"></span>
+          <span class="ring"></span><span class="cta-glow"></span>
+          <img class="logo" src="/img/logo.png" width="84" height="84" alt="" />
+          <address>Miro · Night Shift hackathon project.<br />Nothing is ever auto-merged.</address>
+          <p><a href="https://github.com/akkki007/miro">Source code</a><span style="margin:0 7.5px" aria-hidden="true">·</span><a href="https://github.com/akkki007/miro/issues">Report an issue</a></p>
+        </footer>
+      </article>
+    </main>
+  </body>
+</html>

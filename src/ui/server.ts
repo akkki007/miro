@@ -1,0 +1,326 @@
+import { spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { delimiter, extname, join, normalize, resolve, sep } from "node:path";
+import { readJson, runPaths, writeJsonAtomic, assertRunId } from "../runner/runState.ts";
+import type { DetectionSummary } from "../runner/detect.ts";
+import { RepoRegistry, type RepoRecord } from "./repos.ts";
+
+export interface UiServerOptions {
+  /** Night Shift root (where src/cli.ts lives). */
+  rootDir?: string;
+  stateDir?: string;
+  logDir?: string;
+  reportsDir?: string;
+  env?: NodeJS.ProcessEnv;
+  /** Test hook: replaces spawning the CLI. Returns a pid. */
+  spawnFn?: (args: string[], outFile: string) => number;
+}
+
+interface UiRun {
+  runId: string;
+  repoId: string;
+  mode: "detect" | "hunt";
+  fixer: "omega" | "tirion";
+  reruns: number;
+  startedAt: string;
+  pid: number;
+}
+
+const MIME: Record<string, string> = {
+  ".html": "text/html; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".png": "image/png",
+  ".svg": "image/svg+xml",
+};
+
+const isAlive = (pid: number): boolean => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === "EPERM";
+  }
+};
+
+const onPath = (bin: string, env: NodeJS.ProcessEnv): boolean =>
+  (env.PATH ?? "").split(delimiter).some((d) => d && existsSync(join(d, bin)));
+
+class HttpError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+export function createUiServer(opts: UiServerOptions = {}): Server {
+  const rootDir = opts.rootDir ?? resolve(import.meta.dirname, "../..");
+  const stateDir = resolve(rootDir, opts.stateDir ?? ".nightshift");
+  const logDir = resolve(rootDir, opts.logDir ?? "runs");
+  const reportsDir = resolve(rootDir, opts.reportsDir ?? "reports");
+  const publicDir = resolve(import.meta.dirname, "public");
+  const env = opts.env ?? process.env;
+  const repos = new RepoRegistry(stateDir);
+  const runsIndex = join(stateDir, "ui-runs.json");
+  const outDir = join(stateDir, "ui-out");
+
+  const loadRuns = (): UiRun[] => (existsSync(runsIndex) ? readJson<UiRun[]>(runsIndex) : []);
+  const saveRuns = (r: UiRun[]) => writeJsonAtomic(runsIndex, r);
+
+  const spawnCli =
+    opts.spawnFn ??
+    ((args: string[], outFile: string): number => {
+      mkdirSync(outDir, { recursive: true });
+      const fd = openSync(outFile, "a");
+      // Detached so a UI restart never kills (or interrupts) an overnight run.
+      const child = spawn(process.execPath, [join(rootDir, "src/cli.ts"), ...args], {
+        cwd: rootDir,
+        detached: true,
+        stdio: ["ignore", fd, fd],
+        env: { ...process.env, ...env },
+      });
+      child.unref();
+      closeSync(fd);
+      return child.pid ?? 0;
+    });
+
+  function services() {
+    const hasModel = Boolean(env.OPENAI_API_KEY || env.OPENROUTER_API_KEY || env.OMEGA_MODEL_API_KEY);
+    return [
+      {
+        id: "detect",
+        name: "Detect",
+        tagline: "Reruns your suite in shuffled order",
+        description: "Runs your whole test suite hundreds of times with random ordering and flags every test that sometimes fails and sometimes passes. Saves progress after every batch.",
+        powered: "Omega",
+        ready: true,
+        readiness: "Ready. No API key needed.",
+      },
+      {
+        id: "diagnose",
+        name: "Diagnose",
+        tagline: "Finds the root cause",
+        description: "A read-only Detective agent reads the failing test, its code and the failing seeds, then names the real cause: a race, shared state, a timer or a random value.",
+        powered: "Omega",
+        ready: hasModel,
+        readiness: hasModel ? "Ready" : "Needs OPENAI_API_KEY or OPENROUTER_API_KEY in .env",
+      },
+      {
+        id: "fix",
+        name: "Fix",
+        tagline: "Smallest real change",
+        description: "A Fixer edits an isolated copy of your repo, never your working tree. It can run on the Omega model agent or hand the work to Tirion.",
+        powered: "Tirion",
+        ready: hasModel || onPath("tirion", env),
+        readiness: onPath("tirion", env) ? "Tirion found on PATH" : hasModel ? "Using the Omega model agent. Install Tirion to use it." : "Needs a model key or the Tirion CLI",
+      },
+      {
+        id: "gate",
+        name: "Gatekeeper",
+        tagline: "Rejects cheat fixes",
+        description: "Three layers: deterministic rules that block skips, retries, longer timeouts and loosened assertions; an independent reviewer agent; and the SonarQube quality gate.",
+        powered: "SonarQube",
+        ready: true,
+        readiness: env.SONAR_TOKEN ? "SonarQube gate connected" : "Rules and reviewer active. Add SONAR_TOKEN for the quality gate.",
+      },
+      {
+        id: "verify",
+        name: "Verify",
+        tagline: "200 shuffled reruns",
+        description: "Every fix must pass 200 shuffled reruns, including the exact seeds that failed before, with no regressions in healthy tests.",
+        powered: "Omega",
+        ready: true,
+        readiness: "Ready",
+      },
+      {
+        id: "report",
+        name: "Morning report",
+        tagline: "You approve, nothing auto-merges",
+        description: "Opens one pull request per verified fix and writes an honest Morning Report, including what failed. Waits for your approval.",
+        powered: "Omega",
+        ready: true,
+        readiness: "Ready",
+      },
+    ];
+  }
+
+  function runView(run: UiRun) {
+    const repo = repos.get(run.repoId);
+    const paths = runPaths(stateDir, run.runId);
+    const meta = existsSync(paths.meta) ? readJson<{ batchCount: number; reruns: number }>(paths.meta) : undefined;
+    const batchesDone = existsSync(paths.batchesDir) ? readdirSync(paths.batchesDir).filter((f) => f.endsWith(".json")).length : 0;
+    const summary = existsSync(paths.summary) ? readJson<DetectionSummary>(paths.summary) : undefined;
+    const reportPath = join(reportsDir, `${run.runId}.md`);
+    const alive = run.pid > 0 && isAlive(run.pid);
+    const finished = run.mode === "detect" ? Boolean(summary) : existsSync(reportPath);
+    const outcomesDir = join(paths.dir, "outcomes");
+    const outcomes = existsSync(outcomesDir) ? readdirSync(outcomesDir).filter((f) => f.endsWith(".json")).map((f) => readJson<{ testId: string; status: string; finalReason: string }>(join(outcomesDir, f))) : [];
+    const state = alive ? "running" : finished ? "finished" : "stopped";
+    return {
+      ...run,
+      repoName: repo?.name ?? run.repoId,
+      state,
+      batchesDone,
+      batchCount: meta?.batchCount ?? 0,
+      flaky: summary?.flaky ?? [],
+      testsSeen: summary?.testsSeen ?? 0,
+      outcomes: outcomes.map((o) => ({ testId: o.testId, status: o.status, reason: o.finalReason })),
+      hasReport: existsSync(reportPath),
+    };
+  }
+
+  function tail(file: string, lines = 40): string {
+    if (!existsSync(file)) return "";
+    return readFileSync(file, "utf8").split("\n").slice(-lines).join("\n");
+  }
+
+  async function readBody(req: IncomingMessage): Promise<Record<string, unknown>> {
+    const ctype = req.headers["content-type"] ?? "";
+    if (!ctype.includes("application/json")) throw new HttpError(415, "Expected application/json");
+    let size = 0;
+    const chunks: Buffer[] = [];
+    for await (const c of req) {
+      size += (c as Buffer).length;
+      if (size > 64 * 1024) throw new HttpError(413, "Request too large");
+      chunks.push(c as Buffer);
+    }
+    if (chunks.length === 0) return {};
+    try {
+      return JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>;
+    } catch {
+      throw new HttpError(400, "Invalid JSON");
+    }
+  }
+
+  const intIn = (v: unknown, fallback: number, min: number, max: number): number => {
+    if (v === undefined || v === null || v === "") return fallback;
+    const n = Number(v);
+    if (!Number.isInteger(n) || n < min || n > max) throw new HttpError(400, `Value must be a whole number between ${min} and ${max}.`);
+    return n;
+  };
+
+  function startRun(repo: RepoRecord, body: Record<string, unknown>): ReturnType<typeof runView> {
+    const mode = body.mode === "detect" ? "detect" : "hunt";
+    const fixer = body.fixer === "tirion" ? "tirion" : "omega";
+    const reruns = intIn(body.reruns, 50, 2, 1000);
+    const batchSize = Math.min(intIn(body.batchSize, 10, 1, 100), reruns);
+    const verifyRuns = intIn(body.verifyRuns, 200, 1, 1000);
+    const runId = assertRunId(`${repo.id}-${randomBytes(3).toString("hex")}`.slice(0, 60));
+    const args = [mode === "detect" ? "start" : "hunt", "--run-id", runId, "--repo", repo.dir, "--reruns", String(reruns), "--batch-size", String(batchSize)];
+    if (mode === "hunt") args.push("--verify-runs", String(verifyRuns), "--fixer", fixer);
+    const pid = spawnCli(args, join(outDir, `${runId}.out`));
+    const run: UiRun = { runId, repoId: repo.id, mode, fixer, reruns, startedAt: new Date().toISOString(), pid };
+    saveRuns([...loadRuns(), run]);
+    return runView(run);
+  }
+
+  async function route(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
+    const send = (status: number, body: unknown) => {
+      res.writeHead(status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
+      res.end(JSON.stringify(body));
+    };
+    const method = req.method ?? "GET";
+    const path = url.pathname;
+
+    if (path.startsWith("/api/")) {
+      if (method === "GET" && path === "/api/overview") {
+        return send(200, { services: services(), repos: repos.list(), runs: loadRuns().map(runView).reverse() });
+      }
+      if (method === "POST" && path === "/api/repos") {
+        const body = await readBody(req);
+        try {
+          return send(201, await repos.add(String(body.source ?? "")));
+        } catch (err) {
+          throw new HttpError(400, err instanceof Error ? err.message : String(err));
+        }
+      }
+      const repoMatch = /^\/api\/repos\/([a-z0-9-]+)(\/runs)?$/.exec(path);
+      if (repoMatch) {
+        const repo = repos.get(repoMatch[1] ?? "");
+        if (!repo) throw new HttpError(404, "Repository not found.");
+        if (method === "DELETE" && !repoMatch[2]) {
+          repos.remove(repo.id);
+          return send(200, { ok: true });
+        }
+        if (method === "POST" && repoMatch[2]) {
+          if (loadRuns().some((r) => r.repoId === repo.id && runView(r).state === "running")) {
+            throw new HttpError(409, "A run is already in progress for this repository.");
+          }
+          return send(201, startRun(repo, await readBody(req)));
+        }
+      }
+      const pageMatch = /^\/api\/runs\/([a-z0-9-]+)\/report\.html$/.exec(path);
+      if (method === "GET" && pageMatch) {
+        const file = join(reportsDir, `${pageMatch[1]}.html`);
+        if (!existsSync(file)) throw new HttpError(404, "No report yet.");
+        res.writeHead(200, { "content-type": MIME[".html"], "cache-control": "no-store" });
+        res.end(readFileSync(file));
+        return;
+      }
+      const runMatch = /^\/api\/runs\/([a-z0-9-]+)(\/(stop|resume|report))?$/.exec(path);
+      if (runMatch) {
+        const run = loadRuns().find((r) => r.runId === runMatch[1]);
+        if (!run) throw new HttpError(404, "Run not found.");
+        const action = runMatch[3];
+        if (method === "GET" && !action) {
+          return send(200, { ...runView(run), log: tail(join(logDir, `${run.runId}.jsonl`)), output: tail(join(outDir, `${run.runId}.out`), 20) });
+        }
+        if (method === "GET" && action === "report") {
+          const file = join(reportsDir, `${run.runId}.md`);
+          if (!existsSync(file)) throw new HttpError(404, "No report yet.");
+          return send(200, { markdown: readFileSync(file, "utf8") });
+        }
+        if (method === "POST" && action === "stop") {
+          if (run.pid > 0 && isAlive(run.pid)) process.kill(run.pid, "SIGTERM");
+          return send(200, { ok: true });
+        }
+        if (method === "POST" && action === "resume") {
+          if (runView(run).state === "running") throw new HttpError(409, "Run is still active.");
+          const pid = spawnCli(["resume", run.runId, ...(run.mode === "hunt" ? ["--fixer", run.fixer] : [])], join(outDir, `${run.runId}.out`));
+          saveRuns(loadRuns().map((r) => (r.runId === run.runId ? { ...r, pid } : r)));
+          return send(200, { ok: true });
+        }
+      }
+      throw new HttpError(404, "Not found.");
+    }
+
+    // Static assets from src/ui/public. "/" is the app shell.
+    if (method !== "GET") throw new HttpError(405, "Method not allowed.");
+    const rel = path === "/" ? "index.html" : normalize(path).replace(/^([/\\])+/, "");
+    const file = resolve(publicDir, rel);
+    if (!file.startsWith(publicDir + sep) || !existsSync(file) || !statSync(file).isFile()) throw new HttpError(404, "Not found.");
+    res.writeHead(200, { "content-type": MIME[extname(file)] ?? "application/octet-stream", "cache-control": "no-cache" });
+    res.end(readFileSync(file));
+  }
+
+  return createServer((req, res) => {
+    const host = (req.headers.host ?? "").replace(/:\d+$/, "");
+    // Only answer to loopback hostnames: blocks DNS-rebinding from other sites.
+    if (!["localhost", "127.0.0.1", "[::1]"].includes(host)) {
+      res.writeHead(403, { "content-type": "text/plain" });
+      res.end("Forbidden");
+      return;
+    }
+    const url = new URL(req.url ?? "/", "http://localhost");
+    route(req, res, url).catch((err: unknown) => {
+      const status = err instanceof HttpError ? err.status : 500;
+      const message = err instanceof HttpError ? err.message : "Something went wrong on the server.";
+      if (status === 500) console.error(err);
+      if (!res.headersSent) res.writeHead(status, { "content-type": "application/json; charset=utf-8" });
+      res.end(JSON.stringify({ error: message }));
+    });
+  });
+}
+
+// `node src/ui/server.ts [port]`
+if (process.argv[1] && resolve(process.argv[1]) === resolve(import.meta.filename)) {
+  const root = resolve(import.meta.dirname, "../..");
+  if (existsSync(join(root, ".env"))) process.loadEnvFile(join(root, ".env"));
+  const port = Number(process.argv[2] ?? process.env.PORT ?? 4174);
+  createUiServer().listen(port, "127.0.0.1", () => {
+    console.log(`Miro is running at http://127.0.0.1:${port}`);
+  });
+}
