@@ -19,6 +19,7 @@ import {
   type SavedCheckpoint,
 } from "./runner/detect.ts";
 import { assertRunId, latestRun, readJson, runPaths, type RunMeta } from "./runner/runState.ts";
+import { DEFAULT_PRICES, pricesFromEnv } from "./agents/budget.ts";
 import { alertConfigFromEnv } from "./reporter/webhook.ts";
 import { resumeNightShift, startNightShift, type NightShiftResult } from "./workflow/nightshift.ts";
 import { isShift, loadCycles, parseInterval, resumeShift, startShift, type ShiftResult } from "./workflow/shift.ts";
@@ -151,6 +152,11 @@ async function main(argv: string[]): Promise<number> {
   const env: DetectionEnv = { stateDir, logDir: values["log-dir"], force: values.force };
   // NIGHTSHIFT_WEBHOOK_URL (optional): one Slack-compatible post when a hunt's or shift's report is written.
   const alert = alertConfigFromEnv(process.env);
+  // NIGHTSHIFT_PRICE_INPUT_PER_M / NIGHTSHIFT_PRICE_OUTPUT_PER_M: the model's prices, so the spend cap is real.
+  const prices = pricesFromEnv(process.env);
+  if (["hunt", "shift", "resume"].includes(command) && prices === DEFAULT_PRICES) {
+    console.warn("Note: the spend cap uses gpt-5-nano prices. Set NIGHTSHIFT_PRICE_INPUT_PER_M and NIGHTSHIFT_PRICE_OUTPUT_PER_M in .env for your model.");
+  }
   const pickRun = (): string => {
     const runId = runArg ?? latestRun(stateDir);
     if (!runId) throw new Error(`No run id given and no earlier run found in ${stateDir}`);
@@ -192,6 +198,7 @@ async function main(argv: string[]): Promise<number> {
           publishIssue: values["publish-issue"],
           fixerBackend: fixerOption(values.fixer),
           alert,
+          prices,
           force: values.force,
         },
         values["run-id"],
@@ -221,6 +228,7 @@ async function main(argv: string[]): Promise<number> {
           publishPrs: values["publish-prs"],
           fixerBackend: fixerOption(values.fixer),
           alert,
+          prices,
           force: values.force,
         },
         values["run-id"],
@@ -231,7 +239,7 @@ async function main(argv: string[]): Promise<number> {
       const runId = pickRun();
       if (isShift(stateDir, runId)) {
         return printShiftResult(
-          await resumeShift(runId, { stateDir, logDir: values["log-dir"], reportsDir, fixerBackend: fixerOption(values.fixer), force: values.force, alert }),
+          await resumeShift(runId, { stateDir, logDir: values["log-dir"], reportsDir, fixerBackend: fixerOption(values.fixer), force: values.force, alert, prices }),
         );
       }
       const paths = runPaths(stateDir, runId);
@@ -242,6 +250,7 @@ async function main(argv: string[]): Promise<number> {
           reportsDir,
           fixerBackend: fixerOption(values.fixer),
           alert,
+          prices,
           force: values.force,
         });
         return printPipelineResult(result);

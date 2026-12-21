@@ -4,7 +4,7 @@ import type { ModelProvider, ModelRequest, ModelResponse } from "@future-agi/ome
 import { describe, expect, test } from "vitest";
 import { tempDir } from "../runner/testHelpers.ts";
 import { createLogger } from "../tools/log.ts";
-import { BudgetExceededError, SpendTracker } from "./budget.ts";
+import { BudgetExceededError, DEFAULT_PRICES, SpendTracker, pricesFromEnv } from "./budget.ts";
 import { diagnoseFlakyTest, validateDiagnosis } from "./detective.ts";
 import { branchNameFor, proposeFix } from "./fixer.ts";
 import { createReadOnlyRepoTools, createScopedWriteTool, safeRepoPath } from "./repoTools.ts";
@@ -37,6 +37,25 @@ describe("SpendTracker", () => {
     expect(reloaded.snapshot().spentUsd).toBeCloseTo(0.6, 5);
     reloaded.record({ label: "call-2", costUsd: 0.5 });
     expect(() => reloaded.assertWithinBudget()).toThrow(BudgetExceededError);
+  });
+});
+
+describe("token prices for the spend cap", () => {
+  test("come from the environment, both or neither, and price calls the provider does not cost", () => {
+    expect(pricesFromEnv({})).toBe(DEFAULT_PRICES);
+    const prices = pricesFromEnv({ NIGHTSHIFT_PRICE_INPUT_PER_M: " 2 ", NIGHTSHIFT_PRICE_OUTPUT_PER_M: "8" });
+    expect(prices).toMatchObject({ inputPerM: 2, outputPerM: 8 });
+    expect(() => pricesFromEnv({ NIGHTSHIFT_PRICE_INPUT_PER_M: "2" })).toThrow("NIGHTSHIFT_PRICE_OUTPUT_PER_M");
+    expect(() => pricesFromEnv({ NIGHTSHIFT_PRICE_INPUT_PER_M: "-1", NIGHTSHIFT_PRICE_OUTPUT_PER_M: "8" })).toThrow("USD per million tokens");
+
+    const dir = tempDir("ns-prices-");
+    const tracker = new SpendTracker({ path: join(dir, "b.json"), runId: "r1", budgetUsd: 1, prices });
+    // 100k input at $2/M + 50k output at $8/M = $0.20 + $0.40.
+    expect(tracker.record({ inputTokens: 100_000, outputTokens: 50_000, label: "x" }).spentUsd).toBeCloseTo(0.6);
+    expect(tracker.record({ costUsd: 0.5, label: "reported" }).spentUsd).toBeCloseTo(1.1);
+    expect(() => tracker.assertWithinBudget()).toThrow(BudgetExceededError);
+    const nano = new SpendTracker({ path: join(dir, "n.json"), runId: "r2", budgetUsd: 1 });
+    expect(nano.record({ inputTokens: 1_000_000, outputTokens: 1_000_000, label: "x" }).spentUsd).toBeCloseTo(0.45);
   });
 });
 

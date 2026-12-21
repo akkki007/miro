@@ -17,7 +17,7 @@ import {
   type AgentWorkflowStreamEvent,
   type ModelProvider,
 } from "@future-agi/omega-core";
-import { BudgetExceededError, SpendTracker } from "../agents/budget.ts";
+import { BudgetExceededError, DEFAULT_PRICES, SpendTracker, type TokenPrices } from "../agents/budget.ts";
 import { diagnoseFlakyTest, type Diagnosis } from "../agents/detective.ts";
 import { branchNameFor, proposeFix } from "../agents/fixer.ts";
 import { proposeFixWithTirion } from "../agents/tirionFixer.ts";
@@ -103,6 +103,8 @@ export interface NightShiftEnv {
   budgetPath?: string;
   /** Record this run as the latest for `resume` without an id (default true; a shift records itself). */
   setLatest?: boolean;
+  /** Token prices for the spend cap (the CLI reads them from NIGHTSHIFT_PRICE_*_PER_M). Default: gpt-5-nano rates. */
+  prices?: TokenPrices;
   /** Webhook alert settings (the CLI reads them from NIGHTSHIFT_WEBHOOK_URL). No URL: no alert. */
   alert?: AlertConfig;
   /** Post this run's alert (default true; a shift's cycles leave it to the shift's own alert). */
@@ -349,7 +351,10 @@ async function executePipeline(
     runId: meta.runId,
     budgetUsd: meta.config.budgetUsd,
     log,
+    ...(env.prices ? { prices: env.prices } : {}),
   });
+  const prices = env.prices ?? DEFAULT_PRICES;
+  log.append({ type: "budget.pricing", runId: meta.runId, inputPerM: prices.inputPerM, outputPerM: prices.outputPerM, source: prices.source });
 
   const runDetect = tool({
     name: "run_detect",
