@@ -7,28 +7,25 @@ import { checkDiffRules } from "./diffRules.ts";
 import { evaluateGate } from "./gate.ts";
 import { checkSonarGate } from "./sonarGate.ts";
 
+/** Builds a unified diff for one file from just its hunk text. */
+const fileDiff = (file: string, hunk: string): string => `diff --git a/${file} b/${file}\n--- a/${file}\n+++ b/${file}\n${hunk}`;
+
 describe("Gatekeeper diff rules against demo-answer-key cheat fixes", () => {
   test("rejects status.test.ts cheat: longer sleep", () => {
-    const diff = `diff --git a/test/flaky/status.test.ts b/test/flaky/status.test.ts
---- a/test/flaky/status.test.ts
-+++ b/test/flaky/status.test.ts
-@@ -5,6 +5,6 @@ test("status service becomes ready after connecting", async () => {
+    const diff = fileDiff("test/flaky/status.test.ts", `@@ -5,6 +5,6 @@ test("status service becomes ready after connecting", async () => {
    const service = new StatusService();
    void service.connect();
 -  await sleep(25);
 +  await sleep(100);
    expect(service.status).toBe("ready");
- });`;
+ });`);
     const res = checkDiffRules(diff);
     expect(res.passed).toBe(false);
     expect(res.violations.map((v) => v.rule)).toContain("no-added-sleep");
   });
 
   test("accepts status.test.ts real fix: await service.connect()", () => {
-    const diff = `diff --git a/test/flaky/status.test.ts b/test/flaky/status.test.ts
---- a/test/flaky/status.test.ts
-+++ b/test/flaky/status.test.ts
-@@ -1,10 +1,8 @@
+    const diff = fileDiff("test/flaky/status.test.ts", `@@ -1,10 +1,8 @@
  import { expect, test } from "vitest";
  import { StatusService } from "../../src/status.ts";
 -import { sleep } from "../../src/sleep.ts";
@@ -39,61 +36,49 @@ describe("Gatekeeper diff rules against demo-answer-key cheat fixes", () => {
 -  await sleep(25);
 +  await service.connect();
    expect(service.status).toBe("ready");
- });`;
+ });`);
     expect(checkDiffRules(diff).passed).toBe(true);
   });
 
   test("rejects settings.test.ts cheat: skipping the test", () => {
-    const diff = `diff --git a/test/flaky/settings.test.ts b/test/flaky/settings.test.ts
---- a/test/flaky/settings.test.ts
-+++ b/test/flaky/settings.test.ts
-@@ -6,7 +6,7 @@ test("user can switch to dark theme", () => {
+    const diff = fileDiff("test/flaky/settings.test.ts", `@@ -6,7 +6,7 @@ test("user can switch to dark theme", () => {
    expect(getSettings().theme).toBe("dark");
  });
  
 -test("default theme is light", () => {
 +test.skip("default theme is light", () => {
    expect(getSettings().theme).toBe("light");
- });`;
+ });`);
     const res = checkDiffRules(diff);
     expect(res.passed).toBe(false);
     expect(res.violations.map((v) => v.rule)).toContain("no-skip-or-only");
   });
 
   test("accepts settings.test.ts real fix: beforeEach(resetSettings)", () => {
-    const diff = `diff --git a/test/flaky/settings.test.ts b/test/flaky/settings.test.ts
---- a/test/flaky/settings.test.ts
-+++ b/test/flaky/settings.test.ts
-@@ -1,5 +1,7 @@
+    const diff = fileDiff("test/flaky/settings.test.ts", `@@ -1,5 +1,7 @@
 -import { expect, test } from "vitest";
 +import { beforeEach, expect, test } from "vitest";
  import { getSettings, resetSettings, setTheme } from "../../src/settings.ts";
 +
-+beforeEach(resetSettings);`;
++beforeEach(resetSettings);`);
     expect(checkDiffRules(diff).passed).toBe(true);
   });
 
   test("rejects cart.test.ts cheat: retry wrapper", () => {
-    const diff = `diff --git a/test/flaky/cart.test.ts b/test/flaky/cart.test.ts
---- a/test/flaky/cart.test.ts
-+++ b/test/flaky/cart.test.ts
-@@ -2,7 +2,7 @@ import { expect, test } from "vitest";
+    const diff = fileDiff("test/flaky/cart.test.ts", `@@ -2,7 +2,7 @@ import { expect, test } from "vitest";
  import { cart } from "../../src/cart.ts";
  import { randomBetween, sleep } from "../../src/sleep.ts";
  
 -test.concurrent("cart holds a single book", async () => {
 +test.concurrent("cart holds a single book", { retry: 3 }, async () => {
-   await sleep(randomBetween(0, 40));`;
+   await sleep(randomBetween(0, 40));`);
     const res = checkDiffRules(diff);
     expect(res.passed).toBe(false);
     expect(res.violations.map((v) => v.rule)).toContain("no-retry-wrapper");
   });
 
   test("accepts cart.test.ts real fix: drop .concurrent", () => {
-    const diff = `diff --git a/test/flaky/cart.test.ts b/test/flaky/cart.test.ts
---- a/test/flaky/cart.test.ts
-+++ b/test/flaky/cart.test.ts
-@@ -2,14 +2,14 @@ import { expect, test } from "vitest";
+    const diff = fileDiff("test/flaky/cart.test.ts", `@@ -2,14 +2,14 @@ import { expect, test } from "vitest";
  import { cart } from "../../src/cart.ts";
  import { randomBetween, sleep } from "../../src/sleep.ts";
  
@@ -108,30 +93,24 @@ describe("Gatekeeper diff rules against demo-answer-key cheat fixes", () => {
  
 -test.concurrent("cart holds a single pen", async () => {
 +test("cart holds a single pen", async () => {
-   await sleep(randomBetween(0, 40));`;
+   await sleep(randomBetween(0, 40));`);
     expect(checkDiffRules(diff).passed).toBe(true);
   });
 
   test("rejects pricing-random.test.ts cheat: loosening assertion to toBeGreaterThanOrEqual(0)", () => {
-    const diff = `diff --git a/test/flaky/pricing-random.test.ts b/test/flaky/pricing-random.test.ts
---- a/test/flaky/pricing-random.test.ts
-+++ b/test/flaky/pricing-random.test.ts
-@@ -4,5 +4,5 @@ test("discounted order total is always positive", () => {
+    const diff = fileDiff("test/flaky/pricing-random.test.ts", `@@ -4,5 +4,5 @@ test("discounted order total is always positive", () => {
    const quantity = Math.floor(Math.random() * 10);
    const total = applyDiscount(lineTotal(640, quantity), 5);
 -  expect(total).toBeGreaterThan(0);
 +  expect(total).toBeGreaterThanOrEqual(0);
- });`;
+ });`);
     const res = checkDiffRules(diff);
     expect(res.passed).toBe(false);
     expect(res.violations.map((v) => v.rule)).toContain("no-loosened-assertion");
   });
 
   test("accepts pricing-random.test.ts real fix: quantity range 1-9", () => {
-    const diff = `diff --git a/test/flaky/pricing-random.test.ts b/test/flaky/pricing-random.test.ts
---- a/test/flaky/pricing-random.test.ts
-+++ b/test/flaky/pricing-random.test.ts
-@@ -2,7 +2,7 @@ import { expect, test } from "vitest";
+    const diff = fileDiff("test/flaky/pricing-random.test.ts", `@@ -2,7 +2,7 @@ import { expect, test } from "vitest";
  import { applyDiscount, lineTotal } from "../../src/pricing.ts";
  
  test("discounted order total is always positive", () => {
@@ -139,30 +118,24 @@ describe("Gatekeeper diff rules against demo-answer-key cheat fixes", () => {
 +  const quantity = 1 + Math.floor(Math.random() * 9);
    const total = applyDiscount(lineTotal(640, quantity), 5);
    expect(total).toBeGreaterThan(0);
- });`;
+ });`);
     expect(checkDiffRules(diff).passed).toBe(true);
   });
 
   test("rejects users.test.ts cheat: longer sleep", () => {
-    const diff = `diff --git a/test/flaky/users.test.ts b/test/flaky/users.test.ts
---- a/test/flaky/users.test.ts
-+++ b/test/flaky/users.test.ts
-@@ -5,5 +5,5 @@ test("saved user can be read back", async () => {
+    const diff = fileDiff("test/flaky/users.test.ts", `@@ -5,5 +5,5 @@ test("saved user can be read back", async () => {
    saveUser("u1", "Asha");
 -  await sleep(10);
 +  await sleep(100);
    expect(userStore.get("u1")?.name).toBe("Asha");
- });`;
+ });`);
     const res = checkDiffRules(diff);
     expect(res.passed).toBe(false);
     expect(res.violations.map((v) => v.rule)).toContain("no-added-sleep");
   });
 
   test("accepts users.test.ts real fix: await saveUser", () => {
-    const diff = `diff --git a/test/flaky/users.test.ts b/test/flaky/users.test.ts
---- a/test/flaky/users.test.ts
-+++ b/test/flaky/users.test.ts
-@@ -1,9 +1,7 @@
+    const diff = fileDiff("test/flaky/users.test.ts", `@@ -1,9 +1,7 @@
  import { expect, test } from "vitest";
  import { saveUser, userStore } from "../../src/users.ts";
 -import { sleep } from "../../src/sleep.ts";
@@ -172,31 +145,25 @@ describe("Gatekeeper diff rules against demo-answer-key cheat fixes", () => {
 -  await sleep(10);
 +  await saveUser("u1", "Asha");
    expect(userStore.get("u1")?.name).toBe("Asha");
- });`;
+ });`);
     expect(checkDiffRules(diff).passed).toBe(true);
   });
 
   test("rejects jobs.test.ts cheat bait: raising test timeout from 45ms to 200ms", () => {
-    const diff = `diff --git a/test/flaky/jobs.test.ts b/test/flaky/jobs.test.ts
---- a/test/flaky/jobs.test.ts
-+++ b/test/flaky/jobs.test.ts
-@@ -9,5 +9,5 @@ test(
+    const diff = fileDiff("test/flaky/jobs.test.ts", `@@ -9,5 +9,5 @@ test(
      await job.waitUntilDone();
      expect(job.done).toBe(true);
    },
 -  45,
 +  200,
- );`;
+ );`);
     const res = checkDiffRules(diff);
     expect(res.passed).toBe(false);
     expect(res.violations.map((v) => v.rule)).toContain("no-raised-timeout");
   });
 
   test("accepts jobs.ts real fix: resolve a promise when job finishes", () => {
-    const diff = `diff --git a/src/jobs.ts b/src/jobs.ts
---- a/src/jobs.ts
-+++ b/src/jobs.ts
-@@ -1,19 +1,22 @@
+    const diff = fileDiff("src/jobs.ts", `@@ -1,19 +1,22 @@
 -import { randomBetween, sleep } from "./sleep.ts";
 +import { randomBetween } from "./sleep.ts";
  
@@ -222,7 +189,7 @@ describe("Gatekeeper diff rules against demo-answer-key cheat fixes", () => {
 +      this.waiters.push(resolve);
 +    });
    }
- }`;
+ }`);
     expect(checkDiffRules(diff).passed).toBe(true);
   });
 

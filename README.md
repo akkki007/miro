@@ -96,7 +96,7 @@ npm run nightshift -- hunt --reruns 30 --batch-size 5 --verify-runs 20
 # Use Tirion (Sonar's coding agent, headless) as the Fixer instead of the Omega model agent
 npm run nightshift -- hunt --fixer tirion     # or NIGHTSHIFT_FIXER=tirion; binary via NIGHTSHIFT_TIRION_BIN
 
-# Inspect, resume after crash, or print the Morning Report
+# Inspect, resume after crash, or locate the Morning Report (.md and .html)
 npm run nightshift -- status [<run-id>]
 npm run nightshift -- resume [<run-id>] [--force]
 npm run nightshift -- report [<run-id>]

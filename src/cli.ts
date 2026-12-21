@@ -5,7 +5,7 @@
 //   node src/cli.ts status [<run-id>]
 //   node src/cli.ts report [<run-id>]
 // Shared options: --state-dir <dir> (default .nightshift), --log-dir <dir> (default logs), --reports-dir <dir> (default reports)
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import { basename, join } from "node:path";
 import { parseArgs } from "node:util";
 import { validateConfig } from "./config.ts";
@@ -196,7 +196,9 @@ async function main(argv: string[]): Promise<number> {
       const runId = pickRun();
       const morningReportPath = join(reportsDir, `${basename(runId)}.md`);
       if (existsSync(morningReportPath)) {
-        console.log(readFileSync(morningReportPath, "utf8"));
+        console.log(`Morning report: ${morningReportPath}`);
+        const htmlPath = morningReportPath.replace(/\.md$/, ".html");
+        if (existsSync(htmlPath)) console.log(`Open in a browser: ${htmlPath}`);
         return 0;
       }
       const paths = runPaths(stateDir, runId);
