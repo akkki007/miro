@@ -76,6 +76,7 @@ export function runTests(opts: RunTestsOptions): Promise<RunTestsResult> {
       cwd: repoDir,
       env: { ...process.env, SHUFFLE_SEED: String(opts.shuffleSeed), CI: "1" },
       stdio: ["ignore", "ignore", "pipe"],
+      shell: process.platform === "win32", // npx is npx.cmd on Windows
     });
 
     let stderr = "";

@@ -1,0 +1,16 @@
+{"ts":"2026-12-21T08:42:41.110Z","type":"pipeline.checkpoint.saved","runId":"hunt-nokey","phase":"after_superstep","superstep":0,"completedNodes":1}
+{"ts":"2026-12-21T08:42:41.117Z","type":"run.start","runId":"hunt-nokey","repoDir":"demo-repo","reruns":10,"batchSize":5,"batchCount":2,"testTimeoutMs":120000,"createdAt":"2026-12-21T08:42:41.115Z","pid":14352}
+{"ts":"2026-12-21T08:42:41.120Z","type":"checkpoint.saved","runId":"hunt-nokey","phase":"after_superstep","superstep":0,"completedNodes":1}
+{"ts":"2026-12-21T08:42:41.121Z","type":"batch.start","runId":"hunt-nokey","batchIndex":1,"pid":14352}
+{"ts":"2026-12-21T08:42:50.674Z","type":"batch.done","runId":"hunt-nokey","batchIndex":1,"runs":5,"failedRuns":5,"durationMs":9553}
+{"ts":"2026-12-21T08:42:50.676Z","type":"checkpoint.saved","runId":"hunt-nokey","phase":"after_superstep","superstep":1,"completedNodes":2}
+{"ts":"2026-12-21T08:42:50.678Z","type":"batch.start","runId":"hunt-nokey","batchIndex":2,"pid":14352}
+{"ts":"2026-12-21T08:43:00.398Z","type":"batch.done","runId":"hunt-nokey","batchIndex":2,"runs":5,"failedRuns":4,"durationMs":9720}
+{"ts":"2026-12-21T08:43:00.399Z","type":"checkpoint.saved","runId":"hunt-nokey","phase":"after_superstep","superstep":2,"completedNodes":3}
+{"ts":"2026-12-21T08:43:00.404Z","type":"checkpoint.saved","runId":"hunt-nokey","phase":"after_superstep","superstep":3,"completedNodes":4}
+{"ts":"2026-12-21T08:43:00.406Z","type":"checkpoint.saved","runId":"hunt-nokey","phase":"after_superstep","superstep":4,"completedNodes":5}
+{"ts":"2026-12-21T08:43:00.407Z","type":"checkpoint.saved","runId":"hunt-nokey","phase":"finished","superstep":4,"completedNodes":5}
+{"ts":"2026-12-21T08:43:00.409Z","type":"run.done","runId":"hunt-nokey","totalRuns":10,"flaky":["test/flaky/cart.test.ts::cart holds a single book","test/flaky/cart.test.ts::cart holds a single pen","test/flaky/jobs.test.ts::background job completes","test/flaky/settings.test.ts::default theme is light","test/flaky/pricing-random.test.ts::discounted order total is always positive"],"alwaysFailing":[]}
+{"ts":"2026-12-21T08:43:00.411Z","type":"pipeline.checkpoint.saved","runId":"hunt-nokey","phase":"after_superstep","superstep":1,"completedNodes":2}
+{"ts":"2026-12-21T08:43:00.422Z","type":"pipeline.checkpoint.saved","runId":"hunt-nokey","phase":"failed","superstep":2,"completedNodes":2}
+{"ts":"2026-12-21T08:43:00.426Z","type":"pipeline.failed","runId":"hunt-nokey","error":"Missing API key. Set OPENAI_API_KEY or OPENROUTER_API_KEY in .env (see .env.example)."}
