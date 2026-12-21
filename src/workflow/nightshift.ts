@@ -47,6 +47,7 @@ import { GIT, findTirion } from "../tools/binaries.ts";
 import type { FlakinessStat } from "../tools/flakiness.ts";
 import { groupFlaky, type FlakyGroup } from "../tools/fingerprint.ts";
 import { createHandoffLogger, createHandoffTrail, readHandoffs } from "../tools/handoff.ts";
+import { estimateImpact } from "../tools/impact.ts";
 import { createLogger } from "../tools/log.ts";
 import { verifyFix } from "../verifier/verify.ts";
 
@@ -703,7 +704,25 @@ async function executePipeline(
         resumesSurvived: meta.resumes,
         awaitingApproval: !env.skipApprovalPause,
         handoffs: readHandoffs(logPath),
+        impact: estimateImpact({
+          flaky: detection.flaky,
+          suiteMs: detection.suiteMs,
+          ciRunsPerMonth: meta.config.ciRunsPerMonth,
+          fixedIds: outcomes.filter((o) => o.status === "fixed").map((o) => o.testId),
+        }),
       };
+      const impact = reportInput.impact!;
+      log.append({
+        type: "impact.estimate",
+        runId: meta.runId,
+        estimate: true,
+        ciRunsPerMonth: impact.ciRunsPerMonth,
+        suiteMs: impact.suiteMs,
+        pRedBefore: impact.before.pRed,
+        pRedAfter: impact.after.pRed,
+        redBuildsSavedPerMonth: impact.saved.redBuildsPerMonth,
+        ciHoursSavedPerMonth: impact.saved.ciHoursPerMonth,
+      });
       const published = writeMorningReport({
         input: reportInput,
         reportPath,

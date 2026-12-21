@@ -19,7 +19,7 @@ import type { NightShiftConfig } from "../config.ts";
 import { mergeStats, type FlakinessStat } from "../tools/flakiness.ts";
 import { createLogger, type Logger } from "../tools/log.ts";
 import { runTests } from "../tools/runTests.ts";
-import { runBatch, type BatchResult, type FailedRun, type RunTestsFn } from "./batch.ts";
+import { medianSuiteMs, runBatch, type BatchResult, type FailedRun, type RunTestsFn } from "./batch.ts";
 import {
   acquireLock,
   assertRunId,
@@ -40,6 +40,8 @@ export interface DetectionSummary {
   testsSeen: number;
   flaky: FlakinessStat[];
   alwaysFailing: FlakinessStat[];
+  /** Median wall time of one full suite run, in ms. Absent for runs from before timings were recorded. */
+  suiteMs?: number;
   /** Up to 5 failing seeds per flaky test, to reproduce the failing order. */
   failingSeeds: Record<string, number[]>;
   finishedAt: string;
@@ -114,12 +116,15 @@ function buildSummary(meta: RunMeta, paths: RunPaths, now: () => Date): Detectio
       .slice(0, 5)
       .map((f) => f.seed);
   }
+  // Older batch files have no timings: use whatever runs were timed, or leave suiteMs out.
+  const suiteMs = medianSuiteMs(results);
   return {
     runId: meta.runId,
     repoDir: meta.repoDir,
     totalRuns: results.reduce((sum, r) => sum + r.runs, 0),
     batches: results.length,
     testsSeen: stats.length,
+    ...(suiteMs === null ? {} : { suiteMs }),
     flaky,
     alwaysFailing: stats.filter((s) => s.failures === s.runs),
     failingSeeds,

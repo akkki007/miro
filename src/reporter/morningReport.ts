@@ -5,6 +5,7 @@ import type { Diagnosis } from "../agents/detective.ts";
 import type { GateDecision } from "../gatekeeper/gate.ts";
 import type { DetectionSummary } from "../runner/detect.ts";
 import { handoffLanes, type HandoffEvent } from "../tools/handoff.ts";
+import { formatCiHours, type ImpactEstimate } from "../tools/impact.ts";
 import type { Logger } from "../tools/log.ts";
 import type { VerificationSummary } from "../verifier/verify.ts";
 import { renderMorningReportHtml } from "./morningReportHtml.ts";
@@ -50,6 +51,35 @@ export interface MorningReportInput {
   awaitingApproval?: boolean;
   /** `agent.handoff` events from the run log, in order. */
   handoffs?: HandoffEvent[];
+  /** Cost of flakiness before and after the verified fixes (an estimate). */
+  impact?: ImpactEstimate;
+}
+
+const pctRuns = (p: number) => `${Math.round(p * 100)}%`;
+
+export interface ImpactFigure {
+  value: string;
+  label: string;
+  detail: string;
+}
+
+/** The impact estimate as two headline figures (red builds, CI time), shared by the Markdown and HTML reports. */
+export function impactFigures(impact: ImpactEstimate): { builds: ImpactFigure; time: ImpactFigure } {
+  const anyFixed = impact.saved.redBuildsPerMonth > 0;
+  const builds = Math.round(anyFixed ? impact.saved.redBuildsPerMonth : impact.before.redBuildsPerMonth);
+  const hours = anyFixed ? impact.saved.ciHoursPerMonth : impact.before.ciHoursPerMonth;
+  return {
+    builds: {
+      value: `≈ ${builds}`,
+      label: anyFixed ? "fewer red CI builds a month" : "red CI builds a month from flaky tests",
+      detail: `${pctRuns(impact.before.pRed)} of CI runs go red from flakes${anyFixed ? `, ${pctRuns(impact.after.pRed)} after these fixes` : ""}, at ${impact.ciRunsPerMonth} runs a month`,
+    },
+    time: {
+      value: hours === null ? "Unknown" : formatCiHours(hours),
+      label: anyFixed ? "of CI time saved a month" : "of CI time lost to re-runs a month",
+      detail: impact.suiteMs === null ? "No suite timings in this run" : `Median suite run ${(impact.suiteMs / 1000).toFixed(1)} s`,
+    },
+  };
 }
 
 const pct = (rate: number) => `${(rate * 100).toFixed(rate < 0.1 ? 1 : 0)}%`;
@@ -137,7 +167,17 @@ export function renderMorningReport(input: MorningReportInput): string {
     `| Unresolved | ${unresolved.length} |`,
     `| Spend / Budget | $${input.budget.spentUsd.toFixed(4)} / $${input.budget.budgetUsd.toFixed(2)} (${input.budget.calls} model calls) |`,
     `| Crash-resumes survived | ${input.resumesSurvived ?? 0} |`,
+    ...(input.impact && input.detection.flaky.length > 0
+      ? (() => {
+          const { builds, time } = impactFigures(input.impact);
+          return [
+            `| Red CI builds (estimate) | ${builds.value} ${builds.label} (${builds.detail}) |`,
+            `| CI time (estimate) | ${time.value} ${time.label} (${time.detail}) |`,
+          ];
+        })()
+      : []),
     ``,
+    ...(input.impact && input.detection.flaky.length > 0 ? [`> ${input.impact.assumptions}`, ``] : []),
   ];
 
   lines.push(`## Fixed & Ready for Human Approval (${fixed.length})`, ``);

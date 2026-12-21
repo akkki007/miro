@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { MorningReportInput, TestFixOutcome } from "./morningReport.ts";
+import { estimateImpact } from "../tools/impact.ts";
 import { renderMorningReportHtml, reviewCommand } from "./morningReportHtml.ts";
 
 const base = (o: Partial<TestFixOutcome>): TestFixOutcome => ({
@@ -67,6 +68,22 @@ describe("HTML Morning Report", () => {
     expect(html).not.toContain("<script>bad()");
     expect(html).not.toContain("<b>rejected");
     expect(renderMorningReportHtml(input([fixed]))).toContain("No agent hand-offs were logged");
+  });
+
+  test("shows the cost of flakiness as a labelled estimate: saved after fixes, lost before any", () => {
+    const fixed = base({ testId: "t/fixed.test.ts::f", status: "fixed" });
+    const withImpact = (fixedIds: string[]) =>
+      renderMorningReportHtml({
+        ...input([fixed]),
+        impact: estimateImpact({ flaky: [{ id: fixed.testId, failureRate: 0.5 }], suiteMs: 120_000, ciRunsPerMonth: 600, fixedIds }),
+      });
+    const saved = withImpact([fixed.testId]);
+    expect(saved).toContain('<div class="n">≈ 300</div><div class="l">fewer red CI builds a month</div>');
+    expect(saved).toContain('<div class="n">≈ 10.0 h</div><div class="l">of CI time saved a month</div>');
+    expect(saved).toContain("50% of CI runs go red from flakes, 0% after these fixes");
+    expect(saved).toContain("Estimate: assumes tests fail independently");
+    expect(withImpact([])).toContain("of CI time lost to re-runs a month");
+    expect(renderMorningReportHtml(input([fixed]))).not.toContain("red CI builds");
   });
 
   test("review command is a checkout or diff, never a merge", () => {

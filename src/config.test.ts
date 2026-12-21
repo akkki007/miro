@@ -22,6 +22,11 @@ describe("validateConfig", () => {
     expect(() => validateConfig(bad)).toThrow(/repoDir[\s\S]*runner[\s\S]*reruns[\s\S]*budgetUsd/);
   });
 
+  test("ciRunsPerMonth is optional, but must be a positive integer when set", () => {
+    expect(validateConfig({ ...valid, ciRunsPerMonth: 600 }).ciRunsPerMonth).toBe(600);
+    expect(() => validateConfig({ ...valid, ciRunsPerMonth: 0 })).toThrow("ciRunsPerMonth must be a positive integer");
+  });
+
   test("rejects a batch larger than the rerun count", () => {
     expect(() => validateConfig({ ...valid, reruns: 5, batchSize: 10 })).toThrow("batchSize cannot be larger");
   });

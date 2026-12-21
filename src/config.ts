@@ -15,6 +15,8 @@ export interface NightShiftConfig {
   budgetUsd: number;
   /** Per test-command timeout, in milliseconds. */
   testTimeoutMs: number;
+  /** CI runs of this suite per month, for the cost-of-flakiness estimate (default 600). */
+  ciRunsPerMonth?: number;
 }
 
 export const defineConfig = (config: NightShiftConfig): NightShiftConfig => config;
@@ -34,6 +36,7 @@ export function validateConfig(raw: unknown): NightShiftConfig {
   for (const key of ["reruns", "batchSize", "verifyRuns", "maxFixAttempts", "testTimeoutMs"] as const) {
     if (!positiveInt(c[key])) errors.push(`${key} must be a positive integer`);
   }
+  if (c.ciRunsPerMonth !== undefined && !positiveInt(c.ciRunsPerMonth)) errors.push("ciRunsPerMonth must be a positive integer");
   if (typeof c.budgetUsd !== "number" || !(c.budgetUsd > 0)) errors.push("budgetUsd must be a positive number");
   if (positiveInt(c.batchSize) && positiveInt(c.reruns) && (c.batchSize as number) > (c.reruns as number)) {
     errors.push("batchSize cannot be larger than reruns");

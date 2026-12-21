@@ -121,6 +121,29 @@ describe("Miro app server", () => {
     expect((await call(`/api/runs/${run.runId}`)).json.groups).toEqual([{ groupId: "g-1", lead: "t::a", members: ["t::a", "t::b"] }]);
   });
 
+  test("run view ranks offenders and estimates the cost of flakiness from the detection summary", async () => {
+    const { call, root } = await start();
+    const repo = (await call("/api/repos", "POST", { source: makeRepo() })).json;
+    const run = (await call(`/api/repos/${repo.id}/runs`, "POST", { mode: "detect", reruns: 20 })).json;
+    expect(run.impact).toBeNull();
+
+    const runDir = join(root, ".nightshift", "runs", run.runId);
+    mkdirSync(join(runDir, "outcomes"), { recursive: true });
+    const flaky = [
+      { id: "t::low", runs: 20, failures: 2, failureRate: 0.1, flaky: true },
+      { id: "t::high", runs: 20, failures: 8, failureRate: 0.4, flaky: true },
+    ];
+    writeFileSync(join(runDir, "summary.json"), JSON.stringify({ runId: run.runId, repoDir: "r", totalRuns: 20, batches: 2, testsSeen: 5, suiteMs: 3_000, flaky, alwaysFailing: [], failingSeeds: {}, finishedAt: "x" }));
+    writeFileSync(join(runDir, "outcomes", "001-t-high.json"), JSON.stringify({ testId: "t::high", status: "fixed", finalReason: "ok" }));
+
+    const view = (await call(`/api/runs/${run.runId}`)).json;
+    expect(view.impact.estimate).toBe(true);
+    expect(view.impact.offenders.map((o: { id: string; fixed: boolean }) => [o.id, o.fixed])).toEqual([["t::high", true], ["t::low", false]]);
+    expect(view.impact.before.pRed).toBeCloseTo(0.46);
+    expect(view.impact.after.pRed).toBeCloseTo(0.1);
+    expect(view.impact.saved.ciHoursPerMonth).toBeCloseTo((0.36 * 3_000 * 600) / 3.6e6);
+  });
+
   test("blocks foreign hosts, non-JSON writes and path traversal", async () => {
     const { call, rawStatus } = await start();
     expect(await rawStatus("/api/overview", "evil.example")).toBe(403);

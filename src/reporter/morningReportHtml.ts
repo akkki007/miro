@@ -1,5 +1,5 @@
 import { handoffLanes, type HandoffLane } from "../tools/handoff.ts";
-import { groupHeadline, groupedRootCauses, type MorningReportInput, type TestFixOutcome } from "./morningReport.ts";
+import { groupHeadline, groupedRootCauses, impactFigures, type ImpactFigure, type MorningReportInput, type TestFixOutcome } from "./morningReport.ts";
 
 const esc = (v: unknown): string =>
   String(v).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c] as string);
@@ -75,6 +75,7 @@ button:hover{box-shadow:0 0 0 1px rgb(0 0 0/.14),0 2px 4px rgb(0 0 0/.07)}
 .fail h3{margin:0;font-size:13px;font-weight:500;overflow-wrap:anywhere}.fail p{margin:6px 0 0;font-size:12px;color:var(--ink-2)}
 .fail+.fail{margin-top:14px;padding-top:14px;border-top:1px solid #f0f0f0}
 .empty{font-size:13px;color:var(--ink-3)}
+.note{margin:10px 0 0;font-size:11px;line-height:16px;color:var(--ink-3)}
 .lane+.lane{margin-top:12px;padding-top:12px;border-top:1px solid #f0f0f0}.lane .l{font-size:12.5px;overflow-wrap:anywhere}
 .flow{display:flex;flex-wrap:wrap;align-items:center;gap:4px;margin-top:6px}.flow i{font-style:normal;font-size:11px;color:var(--ink-3)}
 footer{margin-top:40px;border-top:1px solid #e9e9e9;background:#fff;padding:26px var(--g);font-size:11px;color:#86868a;line-height:16px}
@@ -132,6 +133,13 @@ export function renderMorningReportHtml(input: MorningReportInput): string {
     )
     .join("");
 
+  const figure = (f: ImpactFigure) => `<div><div class="n">${esc(f.value)}</div><div class="l">${esc(f.label)}</div><div class="l2">${esc(f.detail)}</div></div>`;
+  const impact = input.impact && total > 0 ? impactFigures(input.impact) : null;
+  const impactHtml = impact
+    ? `<div class="stats">${figure(impact.builds)}<hr>${figure(impact.time)}</div>
+<p class="note">${esc(input.impact!.assumptions)}</p>`
+    : "";
+
   const sonarCount = outcomes.reduce((n, o) => n + (o.sonarIssues?.length ?? 0), 0);
 
   return `<!doctype html>
@@ -150,6 +158,7 @@ export function renderMorningReportHtml(input: MorningReportInput): string {
 <section><p class="eyebrow">The headline</p><h2>${esc(headline.n)} ${esc(headline.l)}</h2>
 <div class="stats"><div><div class="n">${fixed.length} fixed</div><div class="l">passed the Gatekeeper and every verification rerun</div></div><hr>
 <div><div class="n">${problems.length} need${problems.length === 1 ? "s" : ""} you</div><div class="l">${rejected.length} rejected, ${unresolved.length} unresolved</div></div></div>
+${impactHtml}
 <div class="safe"><span>●</span><span><b>Nothing was merged.</b> ${input.awaitingApproval === false ? "Run completed." : "Waiting for your approval."} Every change was made in an isolated copy of your repo, so your working tree has 0 edits.</span></div></section>
 
 <section><p class="eyebrow">Needs you first</p><h2>Review the fixes</h2>

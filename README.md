@@ -32,6 +32,7 @@ and **SonarQube Cloud** ([project overview](https://sonarcloud.io/project/overvi
 | Retryable failures — auth/network/provider errors are not final; `resume` retries them | Done, unit tested |
 | Agent roles and hand-offs: Runner → Triage → Detective → Fixer → Gatekeeper → Verifier → Reporter, each logged as an `agent.handoff` event; shown as a timeline in the web app and Morning Report. The Fixer defaults to Tirion when its CLI is installed | Done, unit + end-to-end tested |
 | Failure fingerprinting and grouped fixes: a Triage step groups flaky tests that fail the same way (error type, normalized message, first own stack frame) into `groups.json`, orders groups by open SonarQube issues then failure rate, and fixes each group once: one diagnosis, one fix, one verification that every member passes. On `demo-repo` the two `cart` tests form one group | Done, unit + workflow tested (incl. resume mid-group) |
+| Cost of flakiness (estimate): detection records the wall time of every suite run; P(red build) = 1 − Π(1 − rate), red builds and CI hours a month before and after the verified fixes (`ciRunsPerMonth` in the config, default 600); ranked offenders in the web app, figures in the Morning Report, each labelled an estimate with its assumptions | Done, unit tested; on a real 20-rerun `demo-repo` detection: 74% of CI runs red from flakes, ≈ 446 red builds a month |
 
 ## How it works
 

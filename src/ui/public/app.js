@@ -29,6 +29,25 @@ async function api(path, method = "GET", body) {
 }
 
 const pct = (r) => `${(r * 100).toFixed(r < 0.1 ? 1 : 0)}%`;
+const ciTime = (hours) => (Math.round(hours * 60) < 1 ? "< 1 min" : hours < 1 ? `≈ ${Math.round(hours * 60)} min` : `≈ ${hours.toFixed(1)} h`);
+
+/** Cost of flakiness: red CI builds and CI time a month, saved by the fixes (or lost, before any fix). An estimate. */
+function impactBlock(run) {
+  const im = run.impact;
+  if (!im || !run.flaky.length) return null;
+  const anyFixed = im.saved.redBuildsPerMonth > 0;
+  const builds = Math.round(anyFixed ? im.saved.redBuildsPerMonth : im.before.redBuildsPerMonth);
+  const hours = anyFixed ? im.saved.ciHoursPerMonth : im.before.ciHoursPerMonth;
+  return h("div", {},
+    h("div", { class: "stats" },
+      h("div", {}, h("div", { class: "stat-n" }, `≈ ${builds}`),
+        h("div", { class: "stat-l" }, anyFixed ? "fewer red CI builds a month" : "red CI builds a month from flakes")),
+      h("hr"),
+      h("div", {}, h("div", { class: "stat-n" }, hours === null ? "Unknown" : ciTime(hours)),
+        h("div", { class: "stat-l" }, anyFixed ? "CI time saved a month" : "CI time lost to re-runs a month"))),
+    h("p", { class: "bar-note", title: im.assumptions },
+      `Estimate · ${Math.round(im.before.pRed * 100)}% of CI runs go red from flakes${anyFixed ? `, ${Math.round(im.after.pRed * 100)}% after fixes` : ""} · ${im.ciRunsPerMonth} runs a month${im.suiteMs ? ` · ${(im.suiteMs / 1000).toFixed(1)} s suite` : ""}`));
+}
 const arrow = () => {
   const s = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   s.setAttribute("viewBox", "0 0 16 16");
@@ -123,11 +142,16 @@ function runBlock(run) {
       h("hr"),
       h("div", {}, h("div", { class: "stat-n" }, run.mode === "hunt" ? `${fixedN} fixed` : run.flaky.length ? pct(Math.max(...run.flaky.map((f) => f.failureRate))) : "0%"),
         h("div", { class: "stat-l" }, run.mode === "hunt" ? "verified and gate-checked" : "worst failure rate"))),
-    run.flaky.length > 0 && h("table", {},
-      h("thead", {}, h("tr", {}, h("th", {}, "Rate"), h("th", {}, "Test"), run.outcomes.length ? h("th", {}, "Outcome") : null)),
-      h("tbody", {}, run.flaky.map((f) => {
+    impactBlock(run),
+    run.flaky.length > 0 && h("table", { class: "offenders" },
+      h("thead", {}, h("tr", {}, h("th", {}, "Rate"), h("th", { title: "Share of flaky-red CI builds this test takes part in (estimate)" }, "Red builds"), h("th", {}, "Test"), run.outcomes.length ? h("th", {}, "Outcome") : null)),
+      h("tbody", {}, (run.impact?.offenders ?? run.flaky.map((f) => ({ ...f, shareOfRedBuilds: null }))).map((f) => {
         const o = run.outcomes.find((x) => x.testId === f.id);
-        return h("tr", {}, h("td", { class: "num" }, pct(f.failureRate)), h("td", { class: "id" }, f.id),
+        return h("tr", {},
+          h("td", { class: "num" }, pct(f.failureRate),
+            h("div", { class: "rate", role: "presentation" }, h("i", { style: `width:${Math.min(100, Math.round(f.failureRate * 100))}%` }))),
+          h("td", { class: "num" }, f.shareOfRedBuilds === null ? "–" : pct(f.shareOfRedBuilds)),
+          h("td", { class: "id" }, f.id),
           run.outcomes.length ? h("td", {}, o ? h("span", { class: `tag ${o.status}`, title: o.reason }, o.status) : "") : null);
       }))),
     groupBlock(run),

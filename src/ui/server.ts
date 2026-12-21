@@ -7,6 +7,7 @@ import { readJson, runPaths, writeJsonAtomic, assertRunId } from "../runner/runS
 import type { DetectionSummary } from "../runner/detect.ts";
 import { findTirion } from "../tools/binaries.ts";
 import { handoffLanes, readHandoffs, type HandoffLane } from "../tools/handoff.ts";
+import { estimateImpact } from "../tools/impact.ts";
 import { RepoRegistry, type RepoRecord } from "./repos.ts";
 
 export interface UiServerOptions {
@@ -189,6 +190,18 @@ export function createUiServer(opts: UiServerOptions = {}): Server {
           .groups.filter((g) => g.members.length > 1)
           .map(({ groupId, lead, members }) => ({ groupId, lead, members }))
       : [];
+    const pipelineFile = join(paths.dir, "pipeline.json");
+    const ciRunsPerMonth = existsSync(pipelineFile)
+      ? readJson<{ config?: { ciRunsPerMonth?: number } }>(pipelineFile).config?.ciRunsPerMonth
+      : undefined;
+    const impact = summary
+      ? estimateImpact({
+          flaky: summary.flaky,
+          suiteMs: summary.suiteMs,
+          ciRunsPerMonth,
+          fixedIds: outcomes.filter((o) => o.status === "fixed").map((o) => o.testId),
+        })
+      : null;
     return {
       ...run,
       repoName: repo?.name ?? run.repoId,
@@ -201,6 +214,7 @@ export function createUiServer(opts: UiServerOptions = {}): Server {
       hasReport: existsSync(reportPath),
       handoffs: lanesFor(run.runId),
       groups,
+      impact,
     };
   }
 

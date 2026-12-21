@@ -166,7 +166,12 @@ describe("grouped fixes (one root cause, several flaky tests)", { timeout: 30_00
       "verifier>reporter",
     ]);
 
+    expect(log).toContain('"type":"impact.estimate"');
     const md = readFileSync(result.reportPath, "utf8");
+    // Both tests fixed: every flaky-red build is gone in the "after" estimate.
+    expect(md).toMatch(/\| Red CI builds \(estimate\) \| ≈ \d+ fewer red CI builds a month \(\d+% of CI runs go red from flakes, 0% after these fixes, at 600 runs a month\) \|/);
+    expect(md).toMatch(/\| CI time \(estimate\) \| (?:< 1|≈ \d+) min of CI time saved a month \(Median suite run \d+\.\d s\) \|/);
+    expect(md).toContain("> Estimate: assumes tests fail independently");
     expect(md).toContain("**1 fix resolved 2 tests** (`shared-concurrent-state`)");
     const html = readFileSync(result.reportPath.replace(/\.md$/, ".html"), "utf8");
     expect(html).toContain("1 fix resolved 2 tests");

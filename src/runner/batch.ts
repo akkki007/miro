@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, rmSync } from "node:fs";
 import { summarize, type FlakinessStat } from "../tools/flakiness.ts";
+import { median } from "../tools/impact.ts";
 import type { RunTestsOptions, RunTestsResult, TestResult } from "../tools/runTests.ts";
 import { batchFile, readJson, writeJsonAtomic, type RunMeta, type RunPaths } from "./runState.ts";
 
@@ -20,6 +21,10 @@ export interface BatchResult {
   failedRuns: FailedRun[];
   startedAt: string;
   endedAt: string;
+  /** Wall time of each suite run, in ms. Absent in batch files written before timings were recorded. */
+  runMs?: number[];
+  /** Wall time of the whole batch, in ms. */
+  wallMs?: number;
 }
 
 /**
@@ -29,6 +34,12 @@ export interface BatchResult {
 export function seedFor(runId: string, batchIndex: number, runIndex: number): number {
   const digest = createHash("sha256").update(`${runId}:${batchIndex}:${runIndex}`).digest();
   return digest.readUInt32BE(0) % 2 ** 31;
+}
+
+/** Median wall time of one suite run across batches, in ms. Older batch files have no timings and are skipped. */
+export function medianSuiteMs(batches: Pick<BatchResult, "runMs">[]): number | null {
+  const m = median(batches.flatMap((b) => b.runMs ?? []));
+  return m === null ? null : Math.round(m);
 }
 
 /** Batches are 1-based. The last one holds whatever is left of `reruns`. */
@@ -63,9 +74,12 @@ export async function runBatch(opts: RunBatchOptions): Promise<{ result: BatchRe
   const seeds: number[] = [];
   const all: TestResult[][] = [];
   const failedRuns: FailedRun[] = [];
+  const runMs: number[] = [];
+  const batchStart = now().getTime();
 
   for (let i = 1; i <= runs; i++) {
     const seed = seedFor(meta.runId, batchIndex, i);
+    const runStart = now().getTime();
     const { results, reportPath } = await runTestsFn({
       repoDir: meta.repoDir,
       runId: meta.runId,
@@ -76,6 +90,7 @@ export async function runBatch(opts: RunBatchOptions): Promise<{ result: BatchRe
       outputDir: paths.reportsDir,
       timeoutMs: meta.testTimeoutMs,
     });
+    runMs.push(now().getTime() - runStart);
     rmSync(reportPath, { force: true });
     seeds.push(seed);
     all.push(results);
@@ -91,6 +106,8 @@ export async function runBatch(opts: RunBatchOptions): Promise<{ result: BatchRe
     failedRuns,
     startedAt,
     endedAt: now().toISOString(),
+    runMs,
+    wallMs: now().getTime() - batchStart,
   };
   writeJsonAtomic(file, result);
   return { result, reused: false };
