@@ -21,6 +21,7 @@ import {
 import { assertRunId, latestRun, readJson, runPaths, type RunMeta } from "./runner/runState.ts";
 import { DEFAULT_PRICES, pricesFromEnv } from "./agents/budget.ts";
 import { keepAwake } from "./tools/keepAwake.ts";
+import { formatDoctor, runDoctor } from "./tools/doctor.ts";
 import { alertConfigFromEnv } from "./reporter/webhook.ts";
 import { resumeNightShift, startNightShift, type NightShiftResult } from "./workflow/nightshift.ts";
 import { isShift, loadCycles, parseInterval, resumeShift, startShift, type ShiftResult } from "./workflow/shift.ts";
@@ -36,6 +37,7 @@ const USAGE = `Night Shift: finds, fixes, verifies and gate-checks flaky tests o
   nightshift resume [<run-id>] [--force]
   nightshift status [<run-id>]
   nightshift report [<run-id>]
+  nightshift doctor [--online]
 
 Shared options: --state-dir <dir> (default .nightshift), --log-dir <dir> (default runs), --reports-dir <dir> (default reports)
 Without a run id, resume, status and report use the most recent run.
@@ -139,6 +141,7 @@ async function main(argv: string[]): Promise<number> {
       interval: { type: "string", default: "45m" },
       "budget-usd": { type: "string" },
       force: { type: "boolean", default: false },
+      online: { type: "boolean", default: false },
       help: { type: "boolean", short: "h", default: false },
     },
   });
@@ -167,6 +170,11 @@ async function main(argv: string[]): Promise<number> {
   };
 
   switch (command) {
+    case "doctor": {
+      const checks = await runDoctor({ online: values.online });
+      console.log(formatDoctor(checks));
+      return checks.some((check) => check.status === "fail") ? 1 : 0;
+    }
     case "start": {
       const reruns = intOption("reruns", values.reruns) ?? config.reruns;
       const requestedBatch = intOption("batch-size", values["batch-size"]);

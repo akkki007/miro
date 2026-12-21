@@ -17,6 +17,7 @@ and **SonarQube Cloud** ([project overview](https://sonarcloud.io/project/overvi
 | Demo repo with planted flaky tests | Done: 7 flaky tests (8–38% failure rate), 23 stable tests |
 | Runner tool (`runTests`), flakiness stats, JSONL run log, config | Done, unit tested |
 | `flake-check` script | Done |
+| `nightshift doctor` machine-readiness report | Done |
 | CI with typecheck, tests, coverage and SonarQube Cloud scan | Done (`akkki007_miro`) |
 | Detection Runner on Omega (`nightshift start`), checkpoint per batch | Done, unit tested |
 | Crash resume (`nightshift resume`) | Done; verified with real `SIGKILL` crash-resume test |
@@ -112,6 +113,8 @@ Paste a public https git URL (cloned into `.nightshift/repos/`) or a local path,
 ### CLI commands
 
 ```bash
+# Check readiness before an unattended shift; --online verifies model API key acceptance
+npm run nightshift -- doctor [--online]
 # Detection only (model-free, crash-safe Omega workflow)
 npm run nightshift -- start                              # defaults from nightshift.config.ts
 npm run nightshift -- start --reruns 40 --batch-size 5   # short run
@@ -207,7 +210,7 @@ The hackathon asks every team to list the AI tools it used. This is the full lis
 
 | Tool | Role in Miro |
 |---|---|
-| **Tirion** (Sonar) | The main build tool. Features were built with Tirion; at runtime it is the Fixer backend (`--fixer tirion`, and the default when the CLI is installed). Every Tirion edit still goes through the Gatekeeper and the Verifier. <!-- TEAM: before submitting, list exactly which features Tirion built and keep this line true. --> |
+| **Tirion** (Sonar) | The main build tool. Features were built with Tirion (`tirion --prompt`, headless): the `nightshift doctor` command (`src/tools/doctor.ts`, its tests and CLI wiring) was written by Tirion from a written spec in about 9 minutes for $0.05, then reviewed and corrected by a human before merging (it picked the wrong URL for OpenRouter keys and missed the `.env.example` placeholders). At runtime Tirion is also the Fixer backend (`--fixer tirion`, the default when the CLI is installed); every Tirion edit still goes through the Gatekeeper and the Verifier. |
 | **Omega** (Future AGI) | Runs the agents. The whole pipeline is an Omega workflow with a checkpoint per step, which is what makes crash-resume work. |
 | **SonarQube Cloud** (Sonar) | Scans every push and PR in CI. At runtime, open Sonar issues go into the agents' prompts, and the quality gate is the third check on every fix. |
 | **OpenAI models** (`NIGHTSHIFT_FIXER_MODEL`, `NIGHTSHIFT_REVIEWER_MODEL`) | The Detective, the Fixer (when Tirion is not used) and the Semantic Intent Reviewer. Spend is capped by `budgetUsd`. |
