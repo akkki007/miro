@@ -4,6 +4,8 @@ import type { BudgetState } from "../agents/budget.ts";
 import type { Diagnosis } from "../agents/detective.ts";
 import type { GateDecision } from "../gatekeeper/gate.ts";
 import type { DetectionSummary } from "../runner/detect.ts";
+import { handoffLanes, type HandoffEvent } from "../tools/handoff.ts";
+import { formatCiHours, type ImpactEstimate } from "../tools/impact.ts";
 import type { Logger } from "../tools/log.ts";
 import type { VerificationSummary } from "../verifier/verify.ts";
 import { renderMorningReportHtml } from "./morningReportHtml.ts";
@@ -34,6 +36,8 @@ export interface TestFixOutcome {
   retryable?: boolean;
   /** Open SonarQube issues the agents were shown for the files involved. */
   sonarIssues?: { rule: string; severity: string; file: string; line?: number; message: string }[];
+  /** Set when this test shared a failure fingerprint with others and was fixed together with them. */
+  group?: { groupId: string; lead: string; members: string[] };
 }
 
 export interface MorningReportInput {
@@ -44,7 +48,48 @@ export interface MorningReportInput {
   outcomes: TestFixOutcome[];
   budget: BudgetState;
   resumesSurvived?: number;
+  /** When each crash resume started. */
+  resumedAt?: string[];
   awaitingApproval?: boolean;
+  /** `agent.handoff` events from the run log, in order. */
+  handoffs?: HandoffEvent[];
+  /** Cost of flakiness before and after the verified fixes (an estimate). */
+  impact?: ImpactEstimate;
+  /** Flaky tests a long shift handled in an earlier cycle, so this run left them alone. */
+  alreadyHandled?: { testId: string; status: "fixed" | "rejected" | "unresolved"; runId: string }[];
+  /** Verified fixes that no longer hold (a shift's regression watch). */
+  regressions?: { testId: string; fixedIn: string; reason: string }[];
+}
+
+const pctRuns = (p: number) => `${Math.round(p * 100)}%`;
+
+/** How a test an earlier shift cycle handled is described. */
+export const handledText = (status: "fixed" | "rejected" | "unresolved"): string =>
+  status === "fixed" ? "verified fix waiting for review" : `${status} earlier, not retried`;
+
+export interface ImpactFigure {
+  value: string;
+  label: string;
+  detail: string;
+}
+
+/** The impact estimate as two headline figures (red builds, CI time), shared by the Markdown and HTML reports. */
+export function impactFigures(impact: ImpactEstimate): { builds: ImpactFigure; time: ImpactFigure } {
+  const anyFixed = impact.saved.redBuildsPerMonth > 0;
+  const builds = Math.round(anyFixed ? impact.saved.redBuildsPerMonth : impact.before.redBuildsPerMonth);
+  const hours = anyFixed ? impact.saved.ciHoursPerMonth : impact.before.ciHoursPerMonth;
+  return {
+    builds: {
+      value: `≈ ${builds}`,
+      label: anyFixed ? "fewer red CI builds a month" : "red CI builds a month from flaky tests",
+      detail: `${pctRuns(impact.before.pRed)} of CI runs go red from flakes${anyFixed ? `, ${pctRuns(impact.after.pRed)} after these fixes` : ""}, at ${impact.ciRunsPerMonth} runs a month`,
+    },
+    time: {
+      value: hours === null ? "Unknown" : formatCiHours(hours),
+      label: anyFixed ? "of CI time saved a month" : "of CI time lost to re-runs a month",
+      detail: impact.suiteMs === null ? "No suite timings in this run" : `Median suite run ${(impact.suiteMs / 1000).toFixed(1)} s`,
+    },
+  };
 }
 
 const pct = (rate: number) => `${(rate * 100).toFixed(rate < 0.1 ? 1 : 0)}%`;
@@ -58,6 +103,36 @@ function formatDuration(startedAt: string, finishedAt: string): string {
   if (hrs > 0) return `${hrs}h ${mins}m ${secs}s`;
   if (mins > 0) return `${mins}m ${secs}s`;
   return `${secs}s`;
+}
+
+export interface GroupedRootCause {
+  groupId: string;
+  status: TestFixOutcome["status"];
+  category?: string;
+  members: string[];
+  finalReason: string;
+}
+
+/** Fingerprint groups of 2+ tests that were handled with one diagnosis and one fix. */
+export function groupedRootCauses(outcomes: TestFixOutcome[]): GroupedRootCause[] {
+  const byGroup = new Map<string, GroupedRootCause>();
+  for (const o of outcomes) {
+    if (!o.group || byGroup.has(o.group.groupId)) continue;
+    byGroup.set(o.group.groupId, {
+      groupId: o.group.groupId,
+      status: o.status,
+      category: o.diagnosis?.category,
+      members: o.group.members,
+      finalReason: o.finalReason,
+    });
+  }
+  return [...byGroup.values()];
+}
+
+/** "1 fix resolved 2 tests", or what happened instead. */
+export function groupHeadline(g: GroupedRootCause): string {
+  if (g.status === "fixed") return `1 fix resolved ${g.members.length} tests`;
+  return `${g.members.length} tests share one root cause, ${g.status}`;
 }
 
 /**
@@ -97,12 +172,23 @@ export function renderMorningReport(input: MorningReportInput): string {
     `| Duration | ${formatDuration(input.startedAt, input.finishedAt)} |`,
     `| Detection reruns | ${input.detection.totalRuns} (${input.detection.testsSeen} tests observed) |`,
     `| Flaky tests detected | ${input.detection.flaky.length} |`,
+    ...(input.alreadyHandled?.length ? [`| Handled in an earlier cycle (left alone) | ${input.alreadyHandled.length} |`] : []),
     `| Fixed & verified | **${fixed.length}** |`,
     `| Rejected by Gatekeeper | ${rejected.length} (${cheatRejections.length} cheat attempt(s) blocked total) |`,
     `| Unresolved | ${unresolved.length} |`,
     `| Spend / Budget | $${input.budget.spentUsd.toFixed(4)} / $${input.budget.budgetUsd.toFixed(2)} (${input.budget.calls} model calls) |`,
     `| Crash-resumes survived | ${input.resumesSurvived ?? 0} |`,
+    ...(input.impact && input.detection.flaky.length > 0
+      ? (() => {
+          const { builds, time } = impactFigures(input.impact);
+          return [
+            `| Red CI builds (estimate) | ${builds.value} ${builds.label} (${builds.detail}) |`,
+            `| CI time (estimate) | ${time.value} ${time.label} (${time.detail}) |`,
+          ];
+        })()
+      : []),
     ``,
+    ...(input.impact && input.detection.flaky.length > 0 ? [`> ${input.impact.assumptions}`, ``] : []),
   ];
 
   lines.push(`## Fixed & Ready for Human Approval (${fixed.length})`, ``);
@@ -122,6 +208,17 @@ export function renderMorningReport(input: MorningReportInput): string {
       lines.push(
         `| \`${o.testId}\` | \`${o.diagnosis?.category ?? "unknown"}\` | ${pct(o.failureRateBefore)} (${o.failuresBefore}/${o.runsBefore}) | **${afterText}** | ${gateText} | ${prRef} |`,
       );
+    }
+    lines.push(``);
+  }
+
+  const grouped = groupedRootCauses(input.outcomes);
+  if (grouped.length > 0) {
+    lines.push(`## Grouped Root Causes (${grouped.length})`, ``);
+    for (const g of grouped) {
+      const cat = g.category ? ` (\`${g.category}\`)` : "";
+      const why = g.status === "fixed" ? "" : ` — ${g.finalReason}`;
+      lines.push(`- **${groupHeadline(g)}**${cat}: ${g.members.map((m) => `\`${m}\``).join(", ")}${why}`);
     }
     lines.push(``);
   }
@@ -155,6 +252,28 @@ export function renderMorningReport(input: MorningReportInput): string {
       lines.push(`- **Outcome:** ${o.finalReason}`);
       lines.push(``);
     }
+  }
+
+  if (input.regressions?.length) {
+    lines.push(`## Regressed Since Last Fix (${input.regressions.length})`, ``);
+    for (const r of input.regressions) lines.push(`- \`${r.testId}\` (fixed in \`${r.fixedIn}\`): ${r.reason}`);
+    lines.push(``);
+  }
+  if (input.alreadyHandled?.length) {
+    lines.push(`## Handled in an Earlier Cycle (${input.alreadyHandled.length})`, ``);
+    for (const h of input.alreadyHandled) lines.push(`- \`${h.testId}\`: ${handledText(h.status)} (\`${h.runId}\`)`);
+    lines.push(``);
+  }
+
+  const lanes = handoffLanes(input.handoffs ?? []);
+  if (lanes.length > 0) {
+    lines.push(`## Agent Hand-offs`, ``);
+    for (const lane of lanes) {
+      const path = lane.stages.map((st) => (st.back ? `↩ ${st.role}` : st.role)).join(" → ");
+      const label = `\`${lane.testId ?? lane.groupId ?? "run"}\`${lane.groupId ? ` (group ${lane.groupId})` : ""}`;
+      lines.push(`- ${label}: ${path}`);
+    }
+    lines.push(``);
   }
 
   lines.push(`---`);

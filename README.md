@@ -27,9 +27,16 @@ and **SonarQube Cloud** ([project overview](https://sonarcloud.io/project/overvi
 | End-to-end Omega workflow (`nightshift hunt`) | Done, end-to-end tested with real git diff + Vitest |
 | Tirion fixer backend (`--fixer tirion`) — hands each fix to `tirion --prompt`; Gatekeeper + Verifier still gate it | Done, unit tested (needs the Tirion CLI installed) |
 | SonarQube issues in the prompts: open Sonar issues for the files involved go to the Detective, Fixer and Tirion | Done, unit tested (needs `SONAR_TOKEN`; no-op without it) |
-| HTML Morning Report (`reports/<run>.html`): headline number, review commands, what went wrong, cheats blocked | Done, unit tested; also opened from the web app |
+| HTML Morning Report (`reports/<run>.html`): the headline leads with CI time saved (estimate), the fix count with grouped fixes ("1 fix resolved 2 tests") and a one-line agent relay; "What went wrong" comes right after it and lists crash resumes (with times), regressions, transient errors, unresolved and rejected tests, and a spent budget; then review commands, grouped root causes, cheats blocked and every hand-off. All test and model text is escaped | Done, unit tested; also opened from the web app |
 | Fail-fast on rejected API keys: the run fails with a clear message instead of listing every test as unresolved | Done, unit tested |
 | Retryable failures — auth/network/provider errors are not final; `resume` retries them | Done, unit tested |
+| Agent roles and hand-offs: Runner → Triage → Detective → Fixer → Gatekeeper → Verifier → Reporter, each logged as an `agent.handoff` event; shown as a timeline in the web app and Morning Report. The Fixer defaults to Tirion when its CLI is installed | Done, unit + end-to-end tested |
+| Failure fingerprinting and grouped fixes: a Triage step groups flaky tests that fail the same way (error type, normalized message, first own stack frame) into `groups.json`, orders groups by open SonarQube issues then failure rate, and fixes each group once: one diagnosis, one fix, one verification that every member passes. On `demo-repo` the two `cart` tests form one group | Done, unit + workflow tested (incl. resume mid-group) |
+| Cost of flakiness (estimate): detection records the wall time of every suite run; P(red build) = 1 − Π(1 − rate), red builds and CI hours a month before and after the verified fixes (`ciRunsPerMonth` in the config, default 600); ranked offenders in the web app, figures in the Morning Report, each labelled an estimate with its assumptions | Done, unit tested; on a real 20-rerun `demo-repo` detection: 74% of CI runs red from flakes, ≈ 446 red builds a month |
+| Overnight shift (`nightshift shift --hours 7 --interval 45m`): an Omega workflow with one checkpointed step per cycle. Each cycle first re-checks every verified fix (re-applies its diff in a fresh workspace and reruns its tests) to catch regressions, then hunts flaky tests that are new or regressed, leaving alone tests an earlier cycle already handled. Per-test state (healthy, flaky, fixed, regressed) and every transition go to `runs/history.json`. Shift report with a "Regressed since last fix" section; per-test status strip and cycle table in the web app ("Overnight shift" in the start panel) | Done, unit tested with an injected clock (several cycles, a caught regression, a kill and resume) and a real `SIGKILL` crash-resume test of the CLI |
+| Alerts and a nightly schedule: with `NIGHTSHIFT_WEBHOOK_URL` set, an Omega `send_alert` step posts a Slack-compatible summary (headline, estimated CI time saved, what went wrong, report link) once the report is written: once per hunt, once per shift. The attempt is recorded in `alert.json` before the request goes out, so a resume never posts twice, and the URL is never logged. `.github/workflows/nightshift.yml` runs a hunt on `demo-repo` nightly and from the Actions tab, with a spend cap, skips cleanly without a model key secret, and uploads `runs/` and `reports/` | Done, unit + workflow tested (one post across a resume that re-runs every step) |
+| Live run against a real model (`gpt-6-luna`): the agents call OpenAI's Responses API (tools and reasoning together; prompts not stored), every model-facing tool schema is checked, and the spend cap uses the model's real prices (`NIGHTSHIFT_PRICE_*_PER_M`). A run stopped by a rejected key logs the provider's own reason with credentials masked | Done; first real hunt on `demo-repo` (`runs/a1-check.jsonl`): 6 of 7 flaky tests fixed and verified 20/20 for $0.0066 |
+| Shift keeps the machine awake (Windows power request, `caffeinate`, `systemd-inhibit`) and lets it sleep again when the shift ends or its process dies; `NIGHTSHIFT_KEEP_AWAKE=0` turns it off | Done, unit tested; on Windows also with the real helper |
 
 ## How it works
 
@@ -62,6 +69,25 @@ Miro rejects fixes that hide flakiness instead of solving it:
 - Node.js 22.18 or newer (TypeScript runs directly with Node's type stripping)
 - npm
 - `OPENAI_API_KEY` or `OPENROUTER_API_KEY` in `.env` for live Detective/Fixer/Reviewer runs (see `.env.example`)
+- Optional: the Tirion CLI, to use Tirion as the Fixer. Without it the hunt uses the Omega model agent automatically
+
+## Set up on a new machine
+
+```bash
+git clone https://github.com/akkki007/miro.git && cd miro
+node --version                 # must print v22.18 or newer
+npm ci                         # installs Miro and demo-repo's dependencies (npm workspace)
+cp .env.example .env           # then put your model key in .env (Windows: copy .env.example .env)
+npm run typecheck && npm test  # everything should pass
+
+# A short real hunt on demo-repo (a few minutes, a few cents):
+npm run nightshift -- hunt --run-id my-first-hunt --reruns 20 --batch-size 10 --verify-runs 20
+# Then open reports/my-first-hunt.html in a browser.
+```
+
+`.env.example` lists every setting, each with a comment. Only the model key is required.
+
+Before a long `shift`, keep the machine plugged in. The shift asks the OS not to sleep while it runs (a Windows power request, `caffeinate` on macOS, `systemd-inhibit` on Linux), but a closed laptop lid or a manual sleep still stops it, and the shift's clock keeps running.
 
 ## Quick start
 
@@ -81,7 +107,7 @@ Add a repository, see what each service does, and run the night shift from the b
 npm run ui               # serves http://127.0.0.1:4174 (localhost only)
 ```
 
-Paste a public https git URL (cloned into `.nightshift/repos/`) or a local path, pick *Find only* or *Full hunt*, and start. Runs are detached CLI processes, so closing the app or restarting the server never interrupts one. The target repo needs its dependencies installed and Vitest as its test runner. Code lives in `src/ui/` (server, repo registry, `public/` front end styled like the landing page).
+Paste a public https git URL (cloned into `.nightshift/repos/`) or a local path, pick *Find only*, *Full hunt* or *Overnight shift* (with its length and the minutes between cycles), and start. Runs are detached CLI processes, so closing the app or restarting the server never interrupts one. The target repo needs its dependencies installed and Vitest as its test runner. Code lives in `src/ui/` (server, repo registry, `public/` front end styled like the landing page).
 
 ### CLI commands
 
@@ -96,7 +122,13 @@ npm run nightshift -- hunt --reruns 30 --batch-size 5 --verify-runs 20
 # Use Tirion (Sonar's coding agent, headless) as the Fixer instead of the Omega model agent
 npm run nightshift -- hunt --fixer tirion     # or NIGHTSHIFT_FIXER=tirion; binary via NIGHTSHIFT_TIRION_BIN
 
+# Overnight shift: a hunt every 45 minutes for 7 hours. Each cycle re-checks earlier fixes for
+# regressions, then hunts new flaky tests. Per-test history in runs/history.json, shift report in
+# reports/<shift-id>.md and .html, each cycle's Morning Report in reports/<shift-id>-c<n>.html
+npm run nightshift -- shift --hours 7 --interval 45m [--repo <dir>] [--fixer omega|tirion]
+
 # Inspect, resume after crash, or locate the Morning Report (.md and .html)
+# (status and resume also take a shift id; a resumed shift never repeats a finished cycle)
 npm run nightshift -- status [<run-id>]
 npm run nightshift -- resume [<run-id>] [--force]
 npm run nightshift -- report [<run-id>]
@@ -130,10 +162,16 @@ Resume guarantees:
 | `reruns` / `batchSize` | Detection reruns, checkpointed every batch |
 | `verifyRuns` | Shuffled reruns a fix must pass (default `200`) |
 | `maxFixAttempts` | Max Fixer attempts per flaky test (default `3`) |
-| `budgetUsd` | Hard spend limit for model calls (persisted across crashes) |
+| `budgetUsd` | Hard spend limit for model calls (persisted across crashes); `--budget-usd` overrides it for one hunt or shift |
 | `testTimeoutMs` | Timeout for one suite run |
 
 Model and Sonar keys go in `.env` (see `.env.example`). Never commit real keys.
+
+Optional alerts: set `NIGHTSHIFT_WEBHOOK_URL` (a Slack incoming webhook, or anything that takes the same JSON) to get one post per hunt or shift when its report is written. `NIGHTSHIFT_REPORT_BASE_URL` sets the report link in the post; without it the post links the GitHub Actions run, or the local report file.
+
+## Nightly hunt on GitHub Actions
+
+`.github/workflows/nightshift.yml` runs `nightshift hunt` on `demo-repo` every night at 02:00 IST, and on demand from the Actions tab (*Night Shift* → *Run workflow*, with reruns, verify runs and a USD spend cap). It needs an `OPENAI_API_KEY` or `OPENROUTER_API_KEY` repository secret, and skips with a notice when neither is set. `NIGHTSHIFT_WEBHOOK_URL` and `SONAR_TOKEN` secrets are used when present. Nothing is pushed or merged: the run's `runs/` and `reports/` are uploaded as an artifact.
 
 ## Layout
 
@@ -144,13 +182,13 @@ src/
   verifier/     Checkpointed 200× shuffled rerun verifier on Omega
   reporter/     Idempotent PR creator and Morning Report renderer
   runner/       Crash-safe detection Runner on Omega, batching, atomic state & locks
-  workflow/     End-to-end Night Shift Omega workflow with human approval step
-  tools/        Vitest runner, flakiness stats, append-only JSONL logger
-  cli.ts        CLI entry point (start, hunt, resume, status, report)
+  workflow/     End-to-end Night Shift Omega workflow with human approval step, and the overnight shift loop
+  tools/        Vitest runner, flakiness stats, append-only JSONL logger, per-test history
+  cli.ts        CLI entry point (start, hunt, shift, resume, status, report)
 demo-repo/      Fixture repo with 7 deliberately flaky tests + 23 healthy tests
 docs/           Demo answer key (isolated from agents) and crash-resume evidence
 landing/        Standalone static landing page (HTML, Tailwind CSS v4, vanilla JS)
-runs/ reports/  Append-only JSONL run logs (committed as hackathon evidence) and generated Morning Reports
+runs/ reports/  Append-only JSONL run logs and history.json (committed as hackathon evidence), and generated Morning Reports
 ```
 
 ## Landing page

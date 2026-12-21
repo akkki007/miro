@@ -4,7 +4,8 @@ import type { ModelProvider } from "@future-agi/omega-core";
 import { expect, test } from "vitest";
 import { tempDir } from "../runner/testHelpers.ts";
 import type { RunTestsFn } from "../runner/batch.ts";
-import { resumeNightShift, startNightShift, type NightShiftEnv } from "./nightshift.ts";
+import { readHandoffs } from "../tools/handoff.ts";
+import { providerReason, redactSecrets, resumeNightShift, startNightShift, type NightShiftEnv } from "./nightshift.ts";
 
 const TEST_ID = "test/flaky/jobs.test.ts::background job completes";
 
@@ -94,6 +95,18 @@ test("transient diagnosis failure is retried on resume, and fixes can be handed 
   expect(tirionCalls[0]?.[1]).toBe("--prompt");
   expect(second.fixed).toBe(1);
   expect(second.unresolved).toBe(0);
+
+  // The resume re-queued the test without logging its Runner/Triage hand-offs a second time.
+  const handoffs = readHandoffs(second.logPath).map((h) => `${h.from}>${h.to}`);
+  expect(handoffs).toEqual([
+    "runner>triage",
+    "triage>detective",
+    "detective>reporter",
+    "detective>fixer",
+    "fixer>gatekeeper",
+    "gatekeeper>verifier",
+    "verifier>reporter",
+  ]);
 });
 
 test("an invalid API key fails the run loudly (and resume can continue) instead of reporting 'unresolved'", async () => {
@@ -113,4 +126,15 @@ test("an invalid API key fails the run loudly (and resume can continue) instead 
   );
   expect(result.status).toBe("failed");
   expect(result.error).toContain("rejected the API key");
+  // The provider's own reason is kept, with the key masked.
+  expect(result.error).toContain("Provider said: 401 Incorrect API key provided: sk-…");
+  const log = readFileSync(result.logPath, "utf8");
+  expect(log).toContain('"type":"model.auth_rejected"');
+  expect(log + result.error).not.toContain("sk-xxxx");
+});
+
+test("credentials are masked before a provider error reaches a log", () => {
+  expect(redactSecrets("key sk-proj-AbC_123-xyz and Bearer abc.def rejected")).toBe("key sk-… and Bearer … rejected");
+  expect(providerReason(new Error("401\n  {\n \"message\": \"bad key rk-live_9999\" }"))).toBe('401 { "message": "bad key rk-…" }');
+  expect(providerReason("plain")).toBe("plain");
 });
