@@ -1,94 +1,123 @@
 # miro: Night Shift flaky-test hunter
 
 AI agents that work the night shift on your test suite. They rerun the tests
-hundreds of times, find the ones that fail only sometimes, fix them, prove each
-fix, reject "cheat" fixes, and leave pull requests for you to approve in the
-morning.
+hundreds of times, find the ones that fail intermittently, diagnose the root
+cause, propose minimal fixes, reject "cheat" fixes through a 3-layer
+CodeRabbit-grade review gate, prove every fix with 200 shuffled reruns, and
+leave audited pull requests and a Morning Report for human approval.
 
-Built for the Night Shift hackathon with **Tirion** (coding agent, by Sonar) and
-**Omega** (durable agent framework, by Future AGI).
+Built for the [WeMakeDevs Night Shift Hackathon](https://www.wemakedevs.org/hackathons/nightshift)
+with **Tirion** (coding agent, by Sonar), **Omega** (durable agent framework, by Future AGI),
+and **SonarQube Cloud** ([project overview](https://sonarcloud.io/project/overview?id=akkki007_miro)).
 
 ## Status
 
 | Part | State |
 |---|---|
-| Demo repo with planted flaky tests | Done: 7 flaky tests (8–30% failure rate), 23 stable tests |
+| Demo repo with planted flaky tests | Done: 7 flaky tests (8–38% failure rate), 23 stable tests |
 | Runner tool (`runTests`), flakiness stats, JSONL run log, config | Done, unit tested |
 | `flake-check` script | Done |
-| CI with typecheck, tests, coverage and SonarQube Cloud scan | Done; scan needs the `SONAR_TOKEN` secret |
-| Detection Runner on Omega (`nightshift start`), a checkpoint after every batch | Done, unit tested |
-| Crash resume (`nightshift resume`) | Done; a test kills a real run with `SIGKILL` and resumes it |
-| Detective, Fixer, Verifier, Gatekeeper, Reporter agents | Planned |
-| Morning report and pull requests | Planned |
+| CI with typecheck, tests, coverage and SonarQube Cloud scan | Done (`akkki007_miro`) |
+| Detection Runner on Omega (`nightshift start`), checkpoint per batch | Done, unit tested |
+| Crash resume (`nightshift resume`) | Done; verified with real `SIGKILL` crash-resume test |
+| Verifier (`src/verifier/`) — 200 shuffled reruns + failing seeds, checkpointed | Done, unit + real-Vitest tested |
+| 3-Layer Gatekeeper (`src/gatekeeper/`) — anti-cheat diff rules + Semantic Intent Reviewer + SonarQube | Done; blocks every cheat fix in `demo-answer-key.md` |
+| Detective & Fixer agents (`src/agents/`) — read-only diagnosis, scoped edits, persistent USD budget | Done, unit tested |
+| Reporter (`src/reporter/`) — idempotent PRs, Morning Report, Omega human approval gate | Done, unit tested |
+| End-to-end Omega workflow (`nightshift hunt`) | Done, end-to-end tested with real git diff + Vitest |
+| Tirion fixer backend (`--fixer tirion`) — hands each fix to `tirion --prompt`; Gatekeeper + Verifier still gate it | Done, unit tested (needs the Tirion CLI installed) |
+| SonarQube issues in the prompts: open Sonar issues for the files involved go to the Detective, Fixer and Tirion | Done, unit tested (needs `SONAR_TOKEN`; no-op without it) |
+| HTML Morning Report (`reports/<run>.html`): headline number, review commands, what went wrong, cheats blocked | Done, unit tested; also opened from the web app |
+| Fail-fast on rejected API keys: the run fails with a clear message instead of listing every test as unresolved | Done, unit tested |
+| Retryable failures — auth/network/provider errors are not final; `resume` retries them | Done, unit tested |
 
-## How it will work
+## How it works
 
-```
+```text
 detect (batched reruns) → triage → for each flaky test:
-    diagnose → fix → verify (200 reruns) → gate (diff rules + SonarQube)
-→ morning report → human approves the pull request
+    Detective (read-only root-cause diagnosis)
+    → Fixer (minimal edit in isolated git workspace, up to maxFixAttempts)
+    → 3-Layer Gatekeeper:
+        1. Deterministic anti-cheat diff rules
+        2. CodeRabbit-grade Semantic Intent Reviewer agent (trust score 0–100)
+        3. SonarQube Cloud quality gate
+    → Verifier (200 shuffled reruns incl. recorded failing seeds, 0 healthy regressions)
+    → Idempotent PR (never duplicates on resume)
+→ Morning Report (reports/<run-id>.md) → Omega Human Approval Gate (0 auto-merges)
 ```
 
-The review gate rejects fixes that hide the problem instead of solving it:
-skipping the test, adding retries, raising timeouts, adding sleeps, or
-loosening assertions.
+### Anti-Cheat Review Gate
+Miro rejects fixes that hide flakiness instead of solving it:
+- Skipping, focusing, or marking tests todo (`.skip`, `.only`, `.todo`, `xit`, `xtest`)
+- Deleting tests or `expect()` assertions
+- Adding retry wrappers or retry options
+- Raising test timeouts (caught on the `jobs.test.ts` cheat bait: `45ms → 250ms`)
+- Adding or increasing `sleep()` / `setTimeout()` waits
+- Loosening assertions (e.g. `toBeGreaterThan(0)` → `toBeGreaterThanOrEqual(0)`)
+- Exceeding scope limits (>40 changed lines, editing `package.json`/lockfiles, touching unrelated files)
+- Failing the independent Semantic Intent Reviewer (confidence < 75, high risk, or intent drift)
 
 ## Requirements
 
 - Node.js 22.18 or newer (TypeScript runs directly with Node's type stripping)
 - npm
+- `OPENAI_API_KEY` or `OPENROUTER_API_KEY` in `.env` for live Detective/Fixer/Reviewer runs (see `.env.example`)
 
-## Run it
+## Quick start
 
 ```bash
 npm install
-npm test                 # unit tests for the Night Shift code
 npm run typecheck
-npm run flake-check 50   # rerun the demo repo 50 times, print failure rates
+npm test                 # full unit & integration test suite
+npm run test:coverage    # tests with v8 coverage (coverage/lcov.info)
+npm run flake-check 50   # rerun demo-repo 50 times, print failure rates
 ```
 
-`flake-check` writes events to `logs/flake-check.jsonl`.
+### Miro web app
 
-### Detection run
+Add a repository, see what each service does, and run the night shift from the browser:
 
 ```bash
-npm run nightshift -- start                              # reruns and batch size from nightshift.config.ts
-npm run nightshift -- start --reruns 40 --batch-size 5   # a short run
-npm run nightshift -- status                             # batches finished, last checkpoint
-npm run nightshift -- report                             # failure-rate table of the latest run
+npm run ui               # serves http://127.0.0.1:4174 (localhost only)
 ```
 
-The run is an Omega workflow with one step per batch of reruns. After every
-batch Omega takes a checkpoint, and Night Shift saves it to
-`.nightshift/runs/<run-id>/checkpoint.json` before the next batch starts. Each
-batch also saves its counts to its own file. Every event goes to
-`logs/<run-id>.jsonl`.
+Paste a public https git URL (cloned into `.nightshift/repos/`) or a local path, pick *Find only* or *Full hunt*, and start. Runs are detached CLI processes, so closing the app or restarting the server never interrupts one. The target repo needs its dependencies installed and Vitest as its test runner. Code lives in `src/ui/` (server, repo registry, `public/` front end styled like the landing page).
 
-### Pull the plug
+### CLI commands
+
+```bash
+# Detection only (model-free, crash-safe Omega workflow)
+npm run nightshift -- start                              # defaults from nightshift.config.ts
+npm run nightshift -- start --reruns 40 --batch-size 5   # short run
+
+# Full end-to-end Night Shift hunt (detect → diagnose → fix → gate → verify → report → approval)
+npm run nightshift -- hunt --reruns 30 --batch-size 5 --verify-runs 20
+
+# Use Tirion (Sonar's coding agent, headless) as the Fixer instead of the Omega model agent
+npm run nightshift -- hunt --fixer tirion     # or NIGHTSHIFT_FIXER=tirion; binary via NIGHTSHIFT_TIRION_BIN
+
+# Inspect, resume after crash, or locate the Morning Report (.md and .html)
+npm run nightshift -- status [<run-id>]
+npm run nightshift -- resume [<run-id>] [--force]
+npm run nightshift -- report [<run-id>]
+```
+
+### Pull the plug (crash-resume)
 
 ```bash
 npm run nightshift -- start --run-id demo --reruns 40 --batch-size 5
 # in another terminal, while it runs:
 pkill -9 -f "src/cli.ts start"
-npm run nightshift -- status demo    # shows the last checkpoint
+npm run nightshift -- status demo    # shows the last Omega checkpoint
 npm run nightshift -- resume demo    # continues at the first unfinished batch
 ```
 
-What a resume guarantees, and what it does not:
-
-- A batch that has a checkpoint is never run again.
-- The batch that was running when the process died starts again from its first
-  rerun, with the same shuffle seeds. Its earlier partial work is discarded, so
-  no rerun is counted twice.
-- If the process dies after a batch saved its file but before the checkpoint
-  reached the disk, the resumed batch reads the file instead of rerunning.
-- The log shows it: `run.resumed` carries `resumed_from` (checkpoint, step,
-  finished batches), and every batch has exactly one `batch.done` line.
-- Only one process may own a run. A lock left by a dead process is taken over.
-  After a reboot another program can hold the old process id; pass `--force` then.
-
-The checkpoint file grows with the number of batches (about 1 MB at 1,000
-batches), so for a long run raise `batchSize` instead of the batch count.
+Resume guarantees:
+- A batch with a checkpoint is never run again.
+- The interrupted batch restarts with the exact same deterministic shuffle seeds; no rerun is counted twice.
+- Completed diagnoses, per-test outcomes, budget spend, and PR records are persisted atomically so resumes never re-spend tokens or open duplicate PRs.
+- Transient failures (e.g. an invalid API key) are saved as `retryable`; fix the cause and `resume` re-runs only those tests.
+- Only one process may own a run (pass `--force` only if a stale lock PID was reused after a reboot).
 
 ## Configuration
 
@@ -96,31 +125,37 @@ batches), so for a long run raise `batchSize` instead of the batch count.
 
 | Key | Meaning |
 |---|---|
-| `repoDir` | Repo under test |
+| `repoDir` | Repo under test (`demo-repo`) |
 | `runner` | Test runner (`vitest`) |
 | `reruns` / `batchSize` | Detection reruns, checkpointed every batch |
-| `verifyRuns` | Reruns that a fix must pass |
-| `maxFixAttempts` | Fix attempts per test |
-| `budgetUsd` | Hard spend limit for model calls |
+| `verifyRuns` | Shuffled reruns a fix must pass (default `200`) |
+| `maxFixAttempts` | Max Fixer attempts per flaky test (default `3`) |
+| `budgetUsd` | Hard spend limit for model calls (persisted across crashes) |
 | `testTimeoutMs` | Timeout for one suite run |
 
-Model keys go in `.env` (see `.env.example`). Never commit real keys.
+Model and Sonar keys go in `.env` (see `.env.example`). Never commit real keys.
 
 ## Layout
 
-```
-src/            Night Shift code: runner/ (Omega workflow, checkpoints, resume), tools/, cli.ts
-demo-repo/      Fixture repo with deliberately flaky tests (not analysed by SonarQube)
-docs/           Demo answer key, kept away from the agents
-landing/        Landing page (static HTML, Tailwind CSS, vanilla JS)
-logs/ reports/  Run logs and morning reports
+```text
+src/
+  agents/       Detective, Fixer, SpendTracker, scoped repo tools, OpenAI/OpenRouter provider
+  gatekeeper/   Anti-cheat diff rules, Semantic Intent Reviewer agent, SonarQube Cloud gate
+  verifier/     Checkpointed 200× shuffled rerun verifier on Omega
+  reporter/     Idempotent PR creator and Morning Report renderer
+  runner/       Crash-safe detection Runner on Omega, batching, atomic state & locks
+  workflow/     End-to-end Night Shift Omega workflow with human approval step
+  tools/        Vitest runner, flakiness stats, append-only JSONL logger
+  cli.ts        CLI entry point (start, hunt, resume, status, report)
+demo-repo/      Fixture repo with 7 deliberately flaky tests + 23 healthy tests
+docs/           Demo answer key (isolated from agents) and crash-resume evidence
+landing/        Standalone static landing page (HTML, Tailwind CSS v4, vanilla JS)
+runs/ reports/  Append-only JSONL run logs (committed as hackathon evidence) and generated Morning Reports
 ```
 
 ## Landing page
 
-`landing/` is a standalone static site: `index.html`, Tailwind CSS v4 and one
-small script. It has its own `package.json` and is not part of the root
-workspace, the CI test run or the SonarQube analysis.
+`landing/` is a standalone static site (`index.html`, Tailwind CSS v4, vanilla JS):
 
 ```bash
 cd landing
@@ -128,12 +163,11 @@ npm install
 npm run preview   # builds to landing/dist and serves http://localhost:4173
 ```
 
-To host it on Vercel, import this repo and set the project's Root Directory to
-`landing`. `landing/vercel.json` sets the build command and output folder.
+## SonarQube Cloud
 
-## SonarQube Cloud setup
+- Live project: [sonarcloud.io/project/overview?id=akkki007_miro](https://sonarcloud.io/project/overview?id=akkki007_miro)
+- Configured via `sonar-project.properties` and `.github/workflows/ci.yml` (`SONAR_TOKEN` secret).
 
-1. Import this repo at sonarcloud.io.
-2. Check `sonar.organization` and `sonar.projectKey` in `sonar-project.properties` match the project.
-3. Add the project token as the `SONAR_TOKEN` repository secret.
-4. Switch the project to CI-based analysis (turn off Automatic Analysis).
+## License
+
+MIT — see [LICENSE](LICENSE).

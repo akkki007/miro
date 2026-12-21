@@ -3,6 +3,5 @@ coverage
 .env
 .env.*
 !.env.example
-logs/*.jsonl
 .nightshift
 *.tsbuildinfo

@@ -1,10 +1,12 @@
 // Usage:
 //   node src/cli.ts start  [--run-id <id>] [--reruns <n>] [--batch-size <n>] [--repo <dir>]
+//   node src/cli.ts hunt   [--run-id <id>] [--reruns <n>] [--batch-size <n>] [--verify-runs <n>] [--repo <dir>] [--publish-prs] [--publish-issue]  [--fixer omega|tirion]
 //   node src/cli.ts resume [<run-id>] [--force]
 //   node src/cli.ts status [<run-id>]
 //   node src/cli.ts report [<run-id>]
-// Shared options: --state-dir <dir> (default .nightshift), --log-dir <dir> (default logs)
+// Shared options: --state-dir <dir> (default .nightshift), --log-dir <dir> (default logs), --reports-dir <dir> (default reports)
 import { existsSync, readdirSync } from "node:fs";
+import { basename, join } from "node:path";
 import { parseArgs } from "node:util";
 import { validateConfig } from "./config.ts";
 import {
@@ -15,17 +17,19 @@ import {
   type DetectionSummary,
   type SavedCheckpoint,
 } from "./runner/detect.ts";
-import { latestRun, readJson, runPaths, type RunMeta } from "./runner/runState.ts";
+import { assertRunId, latestRun, readJson, runPaths, type RunMeta } from "./runner/runState.ts";
+import { resumeNightShift, startNightShift, type NightShiftResult } from "./workflow/nightshift.ts";
 import config from "../nightshift.config.ts";
 
-const USAGE = `Night Shift: finds flaky tests by rerunning the suite, and survives being killed.
+const USAGE = `Night Shift: finds, fixes, verifies and gate-checks flaky tests overnight.
 
   nightshift start  [--run-id <id>] [--reruns <n>] [--batch-size <n>] [--repo <dir>]
+  nightshift hunt   [--run-id <id>] [--reruns <n>] [--batch-size <n>] [--verify-runs <n>] [--repo <dir>] [--publish-prs] [--publish-issue]  [--fixer omega|tirion]
   nightshift resume [<run-id>] [--force]
   nightshift status [<run-id>]
   nightshift report [<run-id>]
 
-Shared options: --state-dir <dir> (default .nightshift), --log-dir <dir> (default logs)
+Shared options: --state-dir <dir> (default .nightshift), --log-dir <dir> (default logs), --reports-dir <dir> (default reports)
 Without a run id, resume, status and report use the most recent run.`;
 
 function intOption(name: string, value: string | undefined): number | undefined {
@@ -66,6 +70,22 @@ function printOutcome(outcome: DetectionOutcome): number {
   return 1;
 }
 
+function printPipelineResult(result: NightShiftResult): number {
+  console.log(
+    `Night Shift run ${result.runId}: ${result.status} (fixed: ${result.fixed}, rejected: ${result.rejected}, unresolved: ${result.unresolved})`,
+  );
+  if (existsSync(result.reportPath)) {
+    console.log(`Morning report: ${result.reportPath}`);
+  }
+  console.log(`Run log: ${result.logPath}`);
+  if (result.status === "failed") {
+    console.error(`Error: ${result.error}`);
+    console.error(`Continue with: nightshift resume ${result.runId}`);
+    return 1;
+  }
+  return 0;
+}
+
 async function main(argv: string[]): Promise<number> {
   const { values, positionals } = parseArgs({
     args: argv,
@@ -74,9 +94,14 @@ async function main(argv: string[]): Promise<number> {
       "run-id": { type: "string" },
       reruns: { type: "string" },
       "batch-size": { type: "string" },
+      "verify-runs": { type: "string" },
       repo: { type: "string" },
       "state-dir": { type: "string", default: ".nightshift" },
-      "log-dir": { type: "string", default: "logs" },
+      "log-dir": { type: "string", default: "runs" },
+      "reports-dir": { type: "string", default: "reports" },
+      "publish-prs": { type: "boolean", default: false },
+      "publish-issue": { type: "boolean", default: false },
+      fixer: { type: "string" },
       force: { type: "boolean", default: false },
       help: { type: "boolean", short: "h", default: false },
     },
@@ -88,11 +113,12 @@ async function main(argv: string[]): Promise<number> {
   }
 
   const stateDir = values["state-dir"];
+  const reportsDir = values["reports-dir"];
   const env: DetectionEnv = { stateDir, logDir: values["log-dir"], force: values.force };
   const pickRun = (): string => {
     const runId = runArg ?? latestRun(stateDir);
     if (!runId) throw new Error(`No run id given and no earlier run found in ${stateDir}`);
-    return runId;
+    return assertRunId(basename(runId));
   };
 
   switch (command) {
@@ -108,8 +134,47 @@ async function main(argv: string[]): Promise<number> {
       const outcome = await startDetection(runConfig, env, values["run-id"]);
       return printOutcome(outcome);
     }
-    case "resume":
-      return printOutcome(await resumeDetection(pickRun(), env));
+    case "hunt": {
+      const reruns = intOption("reruns", values.reruns) ?? config.reruns;
+      const requestedBatch = intOption("batch-size", values["batch-size"]);
+      const verifyRuns = intOption("verify-runs", values["verify-runs"]) ?? config.verifyRuns;
+      const runConfig = validateConfig({
+        ...config,
+        repoDir: values.repo ?? config.repoDir,
+        reruns,
+        batchSize: requestedBatch ?? Math.min(config.batchSize, reruns),
+        verifyRuns,
+      });
+      const result = await startNightShift(
+        runConfig,
+        {
+          stateDir,
+          logDir: values["log-dir"],
+          reportsDir,
+          publishPrs: values["publish-prs"],
+          publishIssue: values["publish-issue"],
+          fixerBackend: values.fixer === "tirion" ? "tirion" : values.fixer === "omega" ? "omega" : undefined,
+          force: values.force,
+        },
+        values["run-id"],
+      );
+      return printPipelineResult(result);
+    }
+    case "resume": {
+      const runId = pickRun();
+      const paths = runPaths(stateDir, runId);
+      if (existsSync(join(paths.dir, "pipeline.json"))) {
+        const result = await resumeNightShift(runId, {
+          stateDir,
+          logDir: values["log-dir"],
+          reportsDir,
+          fixerBackend: values.fixer === "tirion" ? "tirion" : values.fixer === "omega" ? "omega" : undefined,
+          force: values.force,
+        });
+        return printPipelineResult(result);
+      }
+      return printOutcome(await resumeDetection(runId, env));
+    }
     case "status": {
       const runId = pickRun();
       const paths = runPaths(stateDir, runId);
@@ -129,6 +194,13 @@ async function main(argv: string[]): Promise<number> {
     }
     case "report": {
       const runId = pickRun();
+      const morningReportPath = join(reportsDir, `${basename(runId)}.md`);
+      if (existsSync(morningReportPath)) {
+        console.log(`Morning report: ${morningReportPath}`);
+        const htmlPath = morningReportPath.replace(/\.md$/, ".html");
+        if (existsSync(htmlPath)) console.log(`Open in a browser: ${htmlPath}`);
+        return 0;
+      }
       const paths = runPaths(stateDir, runId);
       if (!existsSync(paths.summary)) throw new Error(`Run "${runId}" has no report yet. Check it with: nightshift status ${runId}`);
       printReport(readJson<DetectionSummary>(paths.summary));
@@ -141,6 +213,7 @@ async function main(argv: string[]): Promise<number> {
 }
 
 try {
+  if (existsSync(".env")) process.loadEnvFile(".env");
   process.exitCode = await main(process.argv.slice(2));
 } catch (err) {
   console.error(err instanceof Error ? err.message : String(err));
