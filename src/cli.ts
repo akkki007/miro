@@ -6,7 +6,7 @@
 //   node src/cli.ts report [<run-id>]
 // Shared options: --state-dir <dir> (default .nightshift), --log-dir <dir> (default logs), --reports-dir <dir> (default reports)
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { parseArgs } from "node:util";
 import { validateConfig } from "./config.ts";
 import {
@@ -17,7 +17,7 @@ import {
   type DetectionSummary,
   type SavedCheckpoint,
 } from "./runner/detect.ts";
-import { latestRun, readJson, runPaths, type RunMeta } from "./runner/runState.ts";
+import { assertRunId, latestRun, readJson, runPaths, type RunMeta } from "./runner/runState.ts";
 import { resumeNightShift, startNightShift, type NightShiftResult } from "./workflow/nightshift.ts";
 import config from "../nightshift.config.ts";
 
@@ -118,7 +118,7 @@ async function main(argv: string[]): Promise<number> {
   const pickRun = (): string => {
     const runId = runArg ?? latestRun(stateDir);
     if (!runId) throw new Error(`No run id given and no earlier run found in ${stateDir}`);
-    return runId;
+    return assertRunId(basename(runId));
   };
 
   switch (command) {
@@ -194,9 +194,9 @@ async function main(argv: string[]): Promise<number> {
     }
     case "report": {
       const runId = pickRun();
-      const existingReport = existsSync(reportsDir) ? readdirSync(reportsDir).find((f) => f === `${runId}.md`) : undefined;
-      if (existingReport) {
-        console.log(readFileSync(join(reportsDir, existingReport), "utf8"));
+      const morningReportPath = join(reportsDir, `${basename(runId)}.md`);
+      if (existsSync(morningReportPath)) {
+        console.log(readFileSync(morningReportPath, "utf8"));
         return 0;
       }
       const paths = runPaths(stateDir, runId);

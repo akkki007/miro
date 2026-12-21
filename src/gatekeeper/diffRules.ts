@@ -78,7 +78,7 @@ const DEPENDENCY_FILES = new Set([
   "bun.lock",
 ]);
 
-const isTestFile = (path: string): boolean => /(?:^|\/)(?:test|tests|__tests__)\/|\.(?:test|spec)\.[cm]?[jt]sx?$/.test(path);
+const isTestFile = (path: string): boolean => /(?:(?:^|\/)(?:test|tests|__tests__)\/)|(?:\.(?:test|spec)\.[cm]?[jt]sx?$)/.test(path);
 
 const SKIP_OR_ONLY =
   /(?:\b(?:test|it|describe)\s*\.\s*(?:skip|only|todo|skipIf|runIf)\b)|(?:\b(?:xit|xtest|xdescribe|fit|fdescribe)\s*\()/;

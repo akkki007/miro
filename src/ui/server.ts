@@ -68,6 +68,12 @@ export function createUiServer(opts: UiServerOptions = {}): Server {
   const publicDir = resolve(import.meta.dirname, "public");
   const env = opts.env ?? process.env;
   const repos = new RepoRegistry(stateDir);
+  const assets = new Map<string, { type: string; body: Buffer }>(
+    listFiles(publicDir).map((f) => [
+      relative(publicDir, f).split(sep).join("/"),
+      { type: MIME[extname(f)] ?? "application/octet-stream", body: readFileSync(f) },
+    ]),
+  );
   const runsIndex = join(stateDir, "ui-runs.json");
   const outDir = join(stateDir, "ui-out");
 
@@ -258,7 +264,10 @@ export function createUiServer(opts: UiServerOptions = {}): Server {
       }
       const pageMatch = /^\/api\/runs\/([a-z0-9-]+)\/report\.html$/.exec(path);
       if (method === "GET" && pageMatch) {
-        const file = join(reportsDir, `${pageMatch[1]}.html`);
+        // The file name comes from our own run index, not from the request.
+        const known = loadRuns().find((r) => r.runId === pageMatch[1]);
+        if (!known) throw new HttpError(404, "Run not found.");
+        const file = join(reportsDir, `${known.runId}.html`);
         if (!existsSync(file)) throw new HttpError(404, "No report yet.");
         res.writeHead(200, { "content-type": MIME[".html"], "cache-control": "no-store" });
         res.end(readFileSync(file));
@@ -293,12 +302,12 @@ export function createUiServer(opts: UiServerOptions = {}): Server {
 
     // Static assets from src/ui/public. "/" is the app shell.
     if (method !== "GET") throw new HttpError(405, "Method not allowed.");
-    // The file served always comes from a directory listing, never from the request path itself.
+    // Static files are read once at startup, so no file system path is ever built from the request.
     const wanted = path === "/" ? "index.html" : path.replace(/^\/+/, "");
-    const file = listFiles(publicDir).find((f) => relative(publicDir, f).split(sep).join("/") === wanted);
-    if (!file) throw new HttpError(404, "Not found.");
-    res.writeHead(200, { "content-type": MIME[extname(file)] ?? "application/octet-stream", "cache-control": "no-cache" });
-    res.end(readFileSync(file));
+    const asset = assets.get(wanted);
+    if (!asset) throw new HttpError(404, "Not found.");
+    res.writeHead(200, { "content-type": asset.type, "cache-control": "no-cache" });
+    res.end(asset.body);
   }
 
   return createServer((req, res) => {
