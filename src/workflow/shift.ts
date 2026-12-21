@@ -16,7 +16,9 @@ import {
   type AgentWorkflowStreamEvent,
 } from "@future-agi/omega-core";
 import type { NightShiftConfig } from "../config.ts";
-import { writeShiftReport } from "../reporter/shiftReport.ts";
+import { shiftAlertSummary, writeShiftReport } from "../reporter/shiftReport.ts";
+import { sendAlertOnce } from "../reporter/webhook.ts";
+import { estimateImpact } from "../tools/impact.ts";
 import { acquireLock, assertRunId, readJson, runPaths, setLatestRun, writeJsonAtomic } from "../runner/runState.ts";
 import { GIT } from "../tools/binaries.ts";
 import { applyRun, fixesToRecheck, handledTests, loadHistory, saveHistory, type StoredFix } from "../tools/history.ts";
@@ -123,6 +125,7 @@ export function shiftWorkflow(cycleCount: number): AgentWorkflow {
       inputStep(),
       ...cycles,
       toolStep("shift_report", "write_shift_report", { arguments: { shiftId: "{{input.shiftId}}" } }),
+      toolStep("shift_alert", "send_shift_alert", { arguments: { shiftId: "{{input.shiftId}}" } }),
       outputStep("final", { inputFrom: "nodes.shift_report.content" }),
     ],
   }).workflow;
@@ -278,6 +281,8 @@ async function executeShift(meta: ShiftMeta, env: ShiftEnv, isResume: boolean): 
           regressions,
           budgetPath: paths.budget,
           setLatest: false,
+          // The shift posts one alert of its own at the end, not one per cycle.
+          notify: false,
         };
         try {
           pipeline = existsSync(join(runPaths(env.stateDir, runId).dir, "pipeline.json"))
@@ -347,9 +352,47 @@ async function executeShift(meta: ShiftMeta, env: ShiftEnv, isResume: boolean): 
     },
   });
 
+  /** The cost-of-flakiness estimate from the latest cycle's detection, counting every fix the shift verified. */
+  const shiftImpact = () => {
+    const last = loadCycles(env.stateDir, meta.shiftId).filter((c) => c.status === "done").at(-1);
+    const summary = last ? loadRunOutcomes(env.stateDir, last.runId).summary : null;
+    if (!summary) return undefined;
+    const fixedIds = Object.values(loadHistory(historyPath).tests).filter((e) => e.state === "fixed").map((e) => e.testId);
+    return estimateImpact({ flaky: summary.flaky, suiteMs: summary.suiteMs, ciRunsPerMonth: meta.config.ciRunsPerMonth, fixedIds });
+  };
+
+  // One alert for the whole shift, recorded in alert.json before it is sent.
+  const sendAlert = tool({
+    name: "send_shift_alert",
+    description: "Post a short summary of the shift report to the configured webhook, at most once per shift.",
+    inputSchema: { shiftId: "string" },
+    annotations: { idempotent: true },
+    execute: async ({ shiftId }: { shiftId: string }) => {
+      if (shiftId !== meta.shiftId) throw new Error(`Shift id mismatch: ${shiftId}`);
+      if (env.notify === false || !env.alert?.webhookUrl) return { state: "skipped" };
+      const htmlPath = reportPath.replace(/\.md$/, ".html");
+      const link = env.alert.reportLink?.(meta.shiftId, htmlPath) ?? htmlPath;
+      const result = await sendAlertOnce({
+        statePath: join(paths.dir, "alert.json"),
+        config: env.alert,
+        summary: () =>
+          shiftAlertSummary(
+            { meta, cycles: loadCycles(env.stateDir, meta.shiftId), history: loadHistory(historyPath), finishedAt: now().toISOString() },
+            link,
+            shiftImpact(),
+          ),
+        log,
+        runId: meta.shiftId,
+        now,
+      });
+      return { state: result.state };
+    },
+  });
+
   const tools = new ToolRegistry();
   tools.register(runCycle);
   tools.register(writeReport);
+  tools.register(sendAlert);
 
   const onEvent = (event: AgentWorkflowStreamEvent) => {
     if (event.kind !== "workflow.checkpointed" || !event.checkpoint) return;

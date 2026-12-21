@@ -124,8 +124,16 @@ describe("overnight shift", { timeout: 60_000 }, () => {
       if (n === 2) world.broken = true;
     });
     const det = detective();
+    const posts: string[] = [];
+    const alert = {
+      webhookUrl: "https://hooks.example/secret",
+      fetchFn: async (_url: string, init: { body: string }) => {
+        posts.push((JSON.parse(init.body) as { text: string }).text);
+        return { ok: true, status: 200 };
+      },
+    };
 
-    const result = await startShift(config(makeRepo(dir)), { hours: 0.05, intervalMs: 60_000 }, { ...env, detectiveProvider: det, fixerProvider: fixer() }, "shift-t1");
+    const result = await startShift(config(makeRepo(dir)), { hours: 0.05, intervalMs: 60_000 }, { ...env, detectiveProvider: det, fixerProvider: fixer(), alert }, "shift-t1");
 
     expect(result.status).toBe("succeeded");
     expect(result.cycles.map((c) => [c.cycle, c.status, c.fixed, c.skipped, c.rechecked, c.regressions.length])).toEqual([
@@ -163,6 +171,11 @@ describe("overnight shift", { timeout: 60_000 }, () => {
     expect(cycle2).toContain("## Handled in an Earlier Cycle (2)");
     const cycle3 = readFileSync(join(dir, "reports", "shift-t1-c3.html"), "utf8");
     expect(cycle3).toContain("Regressed since last fix (2)");
+
+    // One alert for the whole shift, none per cycle.
+    expect(posts).toHaveLength(1);
+    expect(posts[0]).toContain("2 verified fixes, 2 regressions caught in 3 of 3 cycles");
+    expect(posts[0]).toContain(`${BOOK}: regressed`);
   });
 
   test("a shift that dies between cycles resumes from its checkpoint without re-running finished cycles", async () => {

@@ -34,6 +34,7 @@ and **SonarQube Cloud** ([project overview](https://sonarcloud.io/project/overvi
 | Failure fingerprinting and grouped fixes: a Triage step groups flaky tests that fail the same way (error type, normalized message, first own stack frame) into `groups.json`, orders groups by open SonarQube issues then failure rate, and fixes each group once: one diagnosis, one fix, one verification that every member passes. On `demo-repo` the two `cart` tests form one group | Done, unit + workflow tested (incl. resume mid-group) |
 | Cost of flakiness (estimate): detection records the wall time of every suite run; P(red build) = 1 − Π(1 − rate), red builds and CI hours a month before and after the verified fixes (`ciRunsPerMonth` in the config, default 600); ranked offenders in the web app, figures in the Morning Report, each labelled an estimate with its assumptions | Done, unit tested; on a real 20-rerun `demo-repo` detection: 74% of CI runs red from flakes, ≈ 446 red builds a month |
 | Overnight shift (`nightshift shift --hours 7 --interval 45m`): an Omega workflow with one checkpointed step per cycle. Each cycle first re-checks every verified fix (re-applies its diff in a fresh workspace and reruns its tests) to catch regressions, then hunts flaky tests that are new or regressed, leaving alone tests an earlier cycle already handled. Per-test state (healthy, flaky, fixed, regressed) and every transition go to `runs/history.json`. Shift report with a "Regressed since last fix" section; per-test status strip and cycle table in the web app ("Overnight shift" in the start panel) | Done, unit tested with an injected clock (several cycles, a caught regression, a kill and resume) and a real `SIGKILL` crash-resume test of the CLI |
+| Alerts and a nightly schedule: with `NIGHTSHIFT_WEBHOOK_URL` set, an Omega `send_alert` step posts a Slack-compatible summary (headline, estimated CI time saved, what went wrong, report link) once the report is written: once per hunt, once per shift. The attempt is recorded in `alert.json` before the request goes out, so a resume never posts twice, and the URL is never logged. `.github/workflows/nightshift.yml` runs a hunt on `demo-repo` nightly and from the Actions tab, with a spend cap, skips cleanly without a model key secret, and uploads `runs/` and `reports/` | Done, unit + workflow tested (one post across a resume that re-runs every step) |
 
 ## How it works
 
@@ -140,10 +141,16 @@ Resume guarantees:
 | `reruns` / `batchSize` | Detection reruns, checkpointed every batch |
 | `verifyRuns` | Shuffled reruns a fix must pass (default `200`) |
 | `maxFixAttempts` | Max Fixer attempts per flaky test (default `3`) |
-| `budgetUsd` | Hard spend limit for model calls (persisted across crashes) |
+| `budgetUsd` | Hard spend limit for model calls (persisted across crashes); `--budget-usd` overrides it for one hunt or shift |
 | `testTimeoutMs` | Timeout for one suite run |
 
 Model and Sonar keys go in `.env` (see `.env.example`). Never commit real keys.
+
+Optional alerts: set `NIGHTSHIFT_WEBHOOK_URL` (a Slack incoming webhook, or anything that takes the same JSON) to get one post per hunt or shift when its report is written. `NIGHTSHIFT_REPORT_BASE_URL` sets the report link in the post; without it the post links the GitHub Actions run, or the local report file.
+
+## Nightly hunt on GitHub Actions
+
+`.github/workflows/nightshift.yml` runs `nightshift hunt` on `demo-repo` every night at 02:00 IST, and on demand from the Actions tab (*Night Shift* → *Run workflow*, with reruns, verify runs and a USD spend cap). It needs an `OPENAI_API_KEY` or `OPENROUTER_API_KEY` repository secret, and skips with a notice when neither is set. `NIGHTSHIFT_WEBHOOK_URL` and `SONAR_TOKEN` secrets are used when present. Nothing is pushed or merged: the run's `runs/` and `reports/` are uploaded as an artifact.
 
 ## Layout
 

@@ -1,8 +1,10 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import type { History, TestHistoryEntry, TestState } from "../tools/history.ts";
+import type { ImpactEstimate } from "../tools/impact.ts";
 import type { CycleResult, ShiftMeta } from "../workflow/shift.ts";
 import { REPORT_CSS, esc } from "./morningReportHtml.ts";
+import { type AlertSummary, savedLine } from "./webhook.ts";
 
 export interface ShiftReportInput {
   meta: ShiftMeta;
@@ -40,6 +42,26 @@ function totals(cycles: CycleResult[]) {
     fixed: cycles.reduce((n, c) => n + c.fixed, 0),
     regressions: cycles.reduce((n, c) => n + c.regressions.length, 0),
     unresolved: cycles.reduce((n, c) => n + c.unresolved + c.rejected, 0),
+  };
+}
+
+/** The summary of a whole shift for its one alert. `impact` is the latest cycle's estimate, counting every fix of the shift. */
+export function shiftAlertSummary(input: Omit<ShiftReportInput, "reportPath">, reportLink: string, impact?: ImpactEstimate): AlertSummary {
+  const { meta, cycles, history } = input;
+  const t = totals(cycles);
+  const problems = [
+    ...regressedDuringShift(history, meta.startedAt).map((r) => `${r.entry.testId}: regressed (${r.reason})`),
+    ...t.failed.map((c) => `Cycle ${c.cycle} failed: ${c.error ?? "unknown error"}`),
+    ...(t.unresolved ? [`${t.unresolved} test(s) left unresolved or rejected`] : []),
+    ...(meta.resumes > 0 ? [`Survived ${meta.resumes} crash resume(s)`] : []),
+  ];
+  const saved = savedLine(impact);
+  return {
+    title: `Night Shift overnight shift ${meta.shiftId}`,
+    headline: `${t.fixed} verified fix${t.fixed === 1 ? "" : "es"}, ${t.regressions} regression${t.regressions === 1 ? "" : "s"} caught in ${t.ran} of ${meta.cycleCount} cycles`,
+    ...(saved ? { saved } : {}),
+    problems,
+    reportLink,
   };
 }
 

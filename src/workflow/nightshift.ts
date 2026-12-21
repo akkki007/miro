@@ -49,6 +49,7 @@ import { groupFlaky, type FlakyGroup } from "../tools/fingerprint.ts";
 import { createHandoffLogger, createHandoffTrail, readHandoffs } from "../tools/handoff.ts";
 import { estimateImpact } from "../tools/impact.ts";
 import { createLogger } from "../tools/log.ts";
+import { type AlertConfig, runAlertSummary, sendAlertOnce } from "../reporter/webhook.ts";
 import { verifyFix } from "../verifier/verify.ts";
 
 export interface NightShiftPipelineMeta {
@@ -100,6 +101,10 @@ export interface NightShiftEnv {
   budgetPath?: string;
   /** Record this run as the latest for `resume` without an id (default true; a shift records itself). */
   setLatest?: boolean;
+  /** Webhook alert settings (the CLI reads them from NIGHTSHIFT_WEBHOOK_URL). No URL: no alert. */
+  alert?: AlertConfig;
+  /** Post this run's alert (default true; a shift's cycles leave it to the shift's own alert). */
+  notify?: boolean;
   force?: boolean;
   now?: () => Date;
 }
@@ -150,6 +155,7 @@ export function nightshiftWorkflow(requireApproval = true): AgentWorkflow {
     toolStep("triage", "run_triage", { arguments: { runId: "{{input.runId}}" } }),
     toolStep("remediate", "run_remediation", { arguments: { runId: "{{input.runId}}" } }),
     toolStep("morning_report", "write_morning_report", { arguments: { runId: "{{input.runId}}" } }),
+    toolStep("alert", "send_alert", { arguments: { runId: "{{input.runId}}" } }),
     ...(requireApproval
       ? [
           approvalStep("human_approval", {
@@ -278,7 +284,7 @@ export async function triageFlaky(
   return { createdAt: now().toISOString(), order, groups };
 }
 
-function pipelinePaths(stateDir: string, runId: string) {
+export function pipelinePaths(stateDir: string, runId: string) {
   const base = runPaths(stateDir, runId);
   return {
     ...base,
@@ -732,38 +738,8 @@ async function executePipeline(
     annotations: { idempotent: true },
     execute: ({ runId }: { runId: string }) => {
       if (runId !== meta.runId) throw new Error(`Run id mismatch: ${runId}`);
-      const detection = readJson<DetectionSummary>(paths.summary);
-      // Tests handled in an earlier shift cycle have no outcome in this run.
-      const outcomes: TestFixOutcome[] = detection.flaky
-        .map((f, i) => outcomeFileFor(i, f.id))
-        .filter((file) => existsSync(file))
-        .map((file) => readJson<TestFixOutcome>(file));
-      const flakyIds = new Set(detection.flaky.map((f) => f.id));
-      const alreadyHandled = (env.alreadyHandled ?? []).filter((h) => flakyIds.has(h.testId));
-
-      const reportInput: MorningReportInput = {
-        runId: meta.runId,
-        startedAt: meta.startedAt,
-        finishedAt: now().toISOString(),
-        detection,
-        outcomes,
-        budget: budget.snapshot(),
-        resumesSurvived: meta.resumes,
-        awaitingApproval: !env.skipApprovalPause,
-        handoffs: readHandoffs(logPath),
-        impact: estimateImpact({
-          flaky: detection.flaky,
-          suiteMs: detection.suiteMs,
-          ciRunsPerMonth: meta.config.ciRunsPerMonth,
-          // A fix from an earlier cycle (waiting for review) counts too.
-          fixedIds: [
-            ...outcomes.filter((o) => o.status === "fixed").map((o) => o.testId),
-            ...alreadyHandled.filter((h) => h.status === "fixed").map((h) => h.testId),
-          ],
-        }),
-        ...(alreadyHandled.length > 0 ? { alreadyHandled } : {}),
-        ...(env.regressions?.length ? { regressions: env.regressions } : {}),
-      };
+      const reportInput = buildReportInput();
+      const { outcomes } = reportInput;
       const impact = reportInput.impact!;
       log.append({
         type: "impact.estimate",
@@ -794,11 +770,71 @@ async function executePipeline(
     },
   });
 
+  // Reporter → alert: one Slack-compatible post per run, recorded in alert.json before it is sent.
+  const sendAlertTool = tool({
+    name: "send_alert",
+    description: "Post a short summary of the Morning Report to the configured webhook, at most once per run.",
+    inputSchema: { runId: "string" },
+    annotations: { idempotent: true },
+    execute: async ({ runId }: { runId: string }) => {
+      if (runId !== meta.runId) throw new Error(`Run id mismatch: ${runId}`);
+      if (env.notify === false || !env.alert?.webhookUrl) return { state: "skipped" };
+      const htmlPath = reportPath.replace(/\.md$/, ".html");
+      const link = env.alert.reportLink?.(meta.runId, htmlPath) ?? htmlPath;
+      const result = await sendAlertOnce({
+        statePath: join(paths.dir, "alert.json"),
+        config: env.alert,
+        summary: () => runAlertSummary(buildReportInput(), link),
+        log,
+        runId: meta.runId,
+        now,
+      });
+      return { state: result.state };
+    },
+  });
+
+  function buildReportInput(): MorningReportInput {
+    const detection = readJson<DetectionSummary>(paths.summary);
+    // Tests handled in an earlier shift cycle have no outcome in this run.
+    const outcomes: TestFixOutcome[] = detection.flaky
+      .map((f, i) => outcomeFileFor(i, f.id))
+      .filter((file) => existsSync(file))
+      .map((file) => readJson<TestFixOutcome>(file));
+    const flakyIds = new Set(detection.flaky.map((f) => f.id));
+    const alreadyHandled = (env.alreadyHandled ?? []).filter((h) => flakyIds.has(h.testId));
+
+    const reportInput: MorningReportInput = {
+      runId: meta.runId,
+      startedAt: meta.startedAt,
+      finishedAt: now().toISOString(),
+      detection,
+      outcomes,
+      budget: budget.snapshot(),
+      resumesSurvived: meta.resumes,
+      awaitingApproval: !env.skipApprovalPause,
+      handoffs: readHandoffs(logPath),
+      impact: estimateImpact({
+        flaky: detection.flaky,
+        suiteMs: detection.suiteMs,
+        ciRunsPerMonth: meta.config.ciRunsPerMonth,
+        // A fix from an earlier cycle (waiting for review) counts too.
+        fixedIds: [
+          ...outcomes.filter((o) => o.status === "fixed").map((o) => o.testId),
+          ...alreadyHandled.filter((h) => h.status === "fixed").map((h) => h.testId),
+        ],
+      }),
+      ...(alreadyHandled.length > 0 ? { alreadyHandled } : {}),
+      ...(env.regressions?.length ? { regressions: env.regressions } : {}),
+    };
+    return reportInput;
+  }
+
   const tools = new ToolRegistry();
   tools.register(runDetect);
   tools.register(runTriage);
   tools.register(runRemediation);
   tools.register(writeReportTool);
+  tools.register(sendAlertTool);
 
   const onEvent = (event: AgentWorkflowStreamEvent) => {
     if (event.kind !== "workflow.checkpointed" || !event.checkpoint) return;

@@ -1,7 +1,7 @@
 // Usage:
 //   node src/cli.ts start  [--run-id <id>] [--reruns <n>] [--batch-size <n>] [--repo <dir>]
-//   node src/cli.ts hunt   [--run-id <id>] [--reruns <n>] [--batch-size <n>] [--verify-runs <n>] [--repo <dir>] [--publish-prs] [--publish-issue]  [--fixer omega|tirion]
-//   node src/cli.ts shift  --hours <h> --interval <45m|1h|90s> [--run-id <id>] [--repo <dir>] [--reruns <n>] [--verify-runs <n>] [--fixer omega|tirion] [--publish-prs]
+//   node src/cli.ts hunt   [--run-id <id>] [--reruns <n>] [--batch-size <n>] [--verify-runs <n>] [--repo <dir>] [--publish-prs] [--publish-issue] [--fixer omega|tirion] [--budget-usd <usd>]
+//   node src/cli.ts shift  --hours <h> --interval <45m|1h|90s> [--run-id <id>] [--repo <dir>] [--reruns <n>] [--verify-runs <n>] [--fixer omega|tirion] [--publish-prs] [--budget-usd <usd>]
 //   node src/cli.ts resume [<run-id>] [--force]
 //   node src/cli.ts status [<run-id>]
 //   node src/cli.ts report [<run-id>]
@@ -19,6 +19,7 @@ import {
   type SavedCheckpoint,
 } from "./runner/detect.ts";
 import { assertRunId, latestRun, readJson, runPaths, type RunMeta } from "./runner/runState.ts";
+import { alertConfigFromEnv } from "./reporter/webhook.ts";
 import { resumeNightShift, startNightShift, type NightShiftResult } from "./workflow/nightshift.ts";
 import { isShift, loadCycles, parseInterval, resumeShift, startShift, type ShiftResult } from "./workflow/shift.ts";
 import config from "../nightshift.config.ts";
@@ -26,8 +27,8 @@ import config from "../nightshift.config.ts";
 const USAGE = `Night Shift: finds, fixes, verifies and gate-checks flaky tests overnight.
 
   nightshift start  [--run-id <id>] [--reruns <n>] [--batch-size <n>] [--repo <dir>]
-  nightshift hunt   [--run-id <id>] [--reruns <n>] [--batch-size <n>] [--verify-runs <n>] [--repo <dir>] [--publish-prs] [--publish-issue]  [--fixer omega|tirion]
-  nightshift shift  --hours <h> --interval <45m|1h|90s> [--run-id <id>] [--repo <dir>] [--reruns <n>] [--verify-runs <n>] [--fixer omega|tirion] [--publish-prs]
+  nightshift hunt   [--run-id <id>] [--reruns <n>] [--batch-size <n>] [--verify-runs <n>] [--repo <dir>] [--publish-prs] [--publish-issue] [--fixer omega|tirion] [--budget-usd <usd>]
+  nightshift shift  --hours <h> --interval <45m|1h|90s> [--run-id <id>] [--repo <dir>] [--reruns <n>] [--verify-runs <n>] [--fixer omega|tirion] [--publish-prs] [--budget-usd <usd>]
                     An unattended overnight shift: every interval, re-check earlier fixes for regressions,
                     re-detect and hunt new flaky tests, and update runs/history.json.
   nightshift resume [<run-id>] [--force]
@@ -35,7 +36,15 @@ const USAGE = `Night Shift: finds, fixes, verifies and gate-checks flaky tests o
   nightshift report [<run-id>]
 
 Shared options: --state-dir <dir> (default .nightshift), --log-dir <dir> (default runs), --reports-dir <dir> (default reports)
-Without a run id, resume, status and report use the most recent run.`;
+Without a run id, resume, status and report use the most recent run.
+Set NIGHTSHIFT_WEBHOOK_URL to post a Slack-compatible summary once a hunt's or shift's report is written.`;
+
+function budgetOption(value: string | undefined): number | undefined {
+  if (value === undefined) return undefined;
+  const usd = Number(value);
+  if (!Number.isFinite(usd) || usd <= 0) throw new Error(`--budget-usd must be a positive number of dollars, got "${value}"`);
+  return usd;
+}
 
 function intOption(name: string, value: string | undefined): number | undefined {
   if (value === undefined) return undefined;
@@ -126,6 +135,7 @@ async function main(argv: string[]): Promise<number> {
       fixer: { type: "string" },
       hours: { type: "string" },
       interval: { type: "string", default: "45m" },
+      "budget-usd": { type: "string" },
       force: { type: "boolean", default: false },
       help: { type: "boolean", short: "h", default: false },
     },
@@ -139,6 +149,8 @@ async function main(argv: string[]): Promise<number> {
   const stateDir = values["state-dir"];
   const reportsDir = values["reports-dir"];
   const env: DetectionEnv = { stateDir, logDir: values["log-dir"], force: values.force };
+  // NIGHTSHIFT_WEBHOOK_URL (optional): one Slack-compatible post when a hunt's or shift's report is written.
+  const alert = alertConfigFromEnv(process.env);
   const pickRun = (): string => {
     const runId = runArg ?? latestRun(stateDir);
     if (!runId) throw new Error(`No run id given and no earlier run found in ${stateDir}`);
@@ -168,6 +180,7 @@ async function main(argv: string[]): Promise<number> {
         reruns,
         batchSize: requestedBatch ?? Math.min(config.batchSize, reruns),
         verifyRuns,
+        budgetUsd: budgetOption(values["budget-usd"]) ?? config.budgetUsd,
       });
       const result = await startNightShift(
         runConfig,
@@ -178,6 +191,7 @@ async function main(argv: string[]): Promise<number> {
           publishPrs: values["publish-prs"],
           publishIssue: values["publish-issue"],
           fixerBackend: fixerOption(values.fixer),
+          alert,
           force: values.force,
         },
         values["run-id"],
@@ -195,6 +209,7 @@ async function main(argv: string[]): Promise<number> {
         reruns,
         batchSize: requestedBatch ?? Math.min(config.batchSize, reruns),
         verifyRuns: intOption("verify-runs", values["verify-runs"]) ?? config.verifyRuns,
+        budgetUsd: budgetOption(values["budget-usd"]) ?? config.budgetUsd,
       });
       const result = await startShift(
         runConfig,
@@ -205,6 +220,7 @@ async function main(argv: string[]): Promise<number> {
           reportsDir,
           publishPrs: values["publish-prs"],
           fixerBackend: fixerOption(values.fixer),
+          alert,
           force: values.force,
         },
         values["run-id"],
@@ -215,7 +231,7 @@ async function main(argv: string[]): Promise<number> {
       const runId = pickRun();
       if (isShift(stateDir, runId)) {
         return printShiftResult(
-          await resumeShift(runId, { stateDir, logDir: values["log-dir"], reportsDir, fixerBackend: fixerOption(values.fixer), force: values.force }),
+          await resumeShift(runId, { stateDir, logDir: values["log-dir"], reportsDir, fixerBackend: fixerOption(values.fixer), force: values.force, alert }),
         );
       }
       const paths = runPaths(stateDir, runId);
@@ -225,6 +241,7 @@ async function main(argv: string[]): Promise<number> {
           logDir: values["log-dir"],
           reportsDir,
           fixerBackend: fixerOption(values.fixer),
+          alert,
           force: values.force,
         });
         return printPipelineResult(result);
