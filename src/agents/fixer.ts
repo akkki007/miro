@@ -22,6 +22,8 @@ export interface FixAttemptOptions {
   getDiffFn?: (repoDir: string) => string;
   /** Pre-formatted open SonarQube issues for the files involved (see formatSonarIssues). */
   sonarContext?: string;
+  /** Other tests in the same fingerprint group: this one fix must make them pass too. */
+  relatedTestIds?: string[];
 }
 
 export interface FixProposal {
@@ -95,6 +97,7 @@ export async function proposeFix(opts: FixAttemptOptions): Promise<FixProposal> 
     attempt: opts.attempt,
     branchName,
     allowedFiles,
+    backend: "omega",
   });
 
   const promptParts = [
@@ -106,6 +109,9 @@ export async function proposeFix(opts: FixAttemptOptions): Promise<FixProposal> 
     `Suggested fix direction: ${opts.diagnosis.suggestedFix}`,
     `Allowed files to edit: ${allowedFiles.join(", ")}`,
   ];
+  if (opts.relatedTestIds?.length) {
+    promptParts.push(`This one fix must also make these tests pass (same root cause): ${opts.relatedTestIds.join(", ")}`);
+  }
 
   if (opts.sonarContext) promptParts.push(`\n${opts.sonarContext}`);
 

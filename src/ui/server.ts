@@ -1,10 +1,12 @@
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { delimiter, extname, join, relative, resolve, sep } from "node:path";
+import { extname, join, relative, resolve, sep } from "node:path";
 import { readJson, runPaths, writeJsonAtomic, assertRunId } from "../runner/runState.ts";
 import type { DetectionSummary } from "../runner/detect.ts";
+import { findTirion } from "../tools/binaries.ts";
+import { handoffLanes, readHandoffs, type HandoffLane } from "../tools/handoff.ts";
 import { RepoRegistry, type RepoRecord } from "./repos.ts";
 
 export interface UiServerOptions {
@@ -45,9 +47,6 @@ const isAlive = (pid: number): boolean => {
   }
 };
 
-const onPath = (bin: string, env: NodeJS.ProcessEnv): boolean =>
-  (env.PATH ?? "").split(delimiter).some((d) => d && existsSync(join(d, bin)));
-
 function listFiles(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? listFiles(join(dir, e.name)) : [join(dir, e.name)]));
 }
@@ -75,6 +74,18 @@ export function createUiServer(opts: UiServerOptions = {}): Server {
     ]),
   );
   const runsIndex = join(stateDir, "ui-runs.json");
+  // Hand-off lanes per run log, re-parsed only when the log grows (the page polls every 3 s).
+  const laneCache = new Map<string, { size: number; lanes: HandoffLane[] }>();
+  const lanesFor = (runId: string): HandoffLane[] => {
+    const file = join(logDir, `${runId}.jsonl`);
+    if (!existsSync(file)) return [];
+    const size = statSync(file).size;
+    const cached = laneCache.get(file);
+    if (cached?.size === size) return cached.lanes;
+    const lanes = handoffLanes(readHandoffs(file));
+    laneCache.set(file, { size, lanes });
+    return lanes;
+  };
   const outDir = join(stateDir, "ui-out");
 
   const loadRuns = (): UiRun[] => (existsSync(runsIndex) ? readJson<UiRun[]>(runsIndex) : []);
@@ -99,6 +110,7 @@ export function createUiServer(opts: UiServerOptions = {}): Server {
 
   function services() {
     const hasModel = Boolean(env.OPENAI_API_KEY || env.OPENROUTER_API_KEY || env.OMEGA_MODEL_API_KEY);
+    const hasTirion = Boolean(findTirion(env));
     return [
       {
         id: "detect",
@@ -124,8 +136,8 @@ export function createUiServer(opts: UiServerOptions = {}): Server {
         tagline: "Smallest real change",
         description: "A Fixer edits an isolated copy of your repo, never your working tree. It can run on the Omega model agent or hand the work to Tirion.",
         powered: "Tirion",
-        ready: hasModel || onPath("tirion", env),
-        readiness: onPath("tirion", env) ? "Tirion found on PATH" : hasModel ? "Using the Omega model agent. Install Tirion to use it." : "Needs a model key or the Tirion CLI",
+        ready: hasModel || hasTirion,
+        readiness: hasTirion ? "Tirion found on PATH" : hasModel ? "Using the Omega model agent. Install Tirion to use it." : "Needs a model key or the Tirion CLI",
       },
       {
         id: "gate",
@@ -157,6 +169,8 @@ export function createUiServer(opts: UiServerOptions = {}): Server {
     ];
   }
 
+  const defaultFixer = (): UiRun["fixer"] => (findTirion(env) ? "tirion" : "omega");
+
   function runView(run: UiRun) {
     const repo = repos.get(run.repoId);
     const paths = runPaths(stateDir, run.runId);
@@ -169,6 +183,12 @@ export function createUiServer(opts: UiServerOptions = {}): Server {
     const outcomesDir = join(paths.dir, "outcomes");
     const outcomes = existsSync(outcomesDir) ? readdirSync(outcomesDir).filter((f) => f.endsWith(".json")).map((f) => readJson<{ testId: string; status: string; finalReason: string }>(join(outcomesDir, f))) : [];
     const state = alive ? "running" : finished ? "finished" : "stopped";
+    const groupsFile = join(paths.dir, "groups.json");
+    const groups = existsSync(groupsFile)
+      ? readJson<{ groups: { groupId: string; lead: string; members: string[] }[] }>(groupsFile)
+          .groups.filter((g) => g.members.length > 1)
+          .map(({ groupId, lead, members }) => ({ groupId, lead, members }))
+      : [];
     return {
       ...run,
       repoName: repo?.name ?? run.repoId,
@@ -179,6 +199,8 @@ export function createUiServer(opts: UiServerOptions = {}): Server {
       testsSeen: summary?.testsSeen ?? 0,
       outcomes: outcomes.map((o) => ({ testId: o.testId, status: o.status, reason: o.finalReason })),
       hasReport: existsSync(reportPath),
+      handoffs: lanesFor(run.runId),
+      groups,
     };
   }
 
@@ -214,7 +236,7 @@ export function createUiServer(opts: UiServerOptions = {}): Server {
 
   function startRun(repo: RepoRecord, body: Record<string, unknown>): ReturnType<typeof runView> {
     const mode = body.mode === "detect" ? "detect" : "hunt";
-    const fixer = body.fixer === "tirion" ? "tirion" : "omega";
+    const fixer = body.fixer === "tirion" || body.fixer === "omega" ? body.fixer : defaultFixer();
     const reruns = intIn(body.reruns, 50, 2, 1000);
     const batchSize = Math.min(intIn(body.batchSize, 10, 1, 100), reruns);
     const verifyRuns = intIn(body.verifyRuns, 200, 1, 1000);
@@ -237,7 +259,7 @@ export function createUiServer(opts: UiServerOptions = {}): Server {
 
     if (path.startsWith("/api/")) {
       if (method === "GET" && path === "/api/overview") {
-        return send(200, { services: services(), repos: repos.list(), runs: loadRuns().map(runView).reverse() });
+        return send(200, { services: services(), repos: repos.list(), runs: loadRuns().map(runView).reverse(), defaultFixer: defaultFixer() });
       }
       if (method === "POST" && path === "/api/repos") {
         const body = await readBody(req);

@@ -19,6 +19,8 @@ export interface PrEvidence {
   verification: VerificationSummary;
   gate: GateDecision;
   fixSummary: string;
+  /** Other tests this one fix resolved (same failure fingerprint). */
+  relatedTestIds?: string[];
 }
 
 export interface PrRecord {
@@ -40,9 +42,10 @@ const defaultGh: GhRunner = (args, cwd) =>
 
 const pct = (rate: number) => `${(rate * 100).toFixed(rate < 0.1 ? 1 : 0)}%`;
 
-export function formatPrTitle(testId: string, category: string): string {
+export function formatPrTitle(testId: string, category: string, alsoFixes = 0): string {
   const shortName = testId.split("::").pop() ?? testId;
-  return `fix(flaky): ${shortName} (${category})`.slice(0, 100);
+  const more = alsoFixes > 0 ? ` +${alsoFixes} more` : "";
+  return `fix(flaky): ${shortName}${more} (${category})`.slice(0, 100);
 }
 
 export function formatPrBody(ev: PrEvidence): string {
@@ -54,6 +57,9 @@ export function formatPrBody(ev: PrEvidence): string {
     ``,
     `### Test`,
     `- **Test ID:** \`${ev.testId}\``,
+    ...(ev.relatedTestIds?.length
+      ? [`- **Also fixes (same root cause):** ${ev.relatedTestIds.map((t) => `\`${t}\``).join(", ")}`]
+      : []),
     `- **Run ID:** \`${ev.runId}\``,
     `- **Branch:** \`${ev.branchName}\``,
     ``,
@@ -113,7 +119,7 @@ export function openIdempotentPr(opts: OpenPrOptions): PrRecord {
     return { ...existingLocal, created: false };
   }
 
-  const title = formatPrTitle(opts.evidence.testId, opts.evidence.diagnosis.category);
+  const title = formatPrTitle(opts.evidence.testId, opts.evidence.diagnosis.category, opts.evidence.relatedTestIds?.length ?? 0);
   const body = formatPrBody(opts.evidence);
 
   if (dryRun) {

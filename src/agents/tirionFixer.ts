@@ -20,6 +20,8 @@ export interface TirionFixOptions {
   timeoutMs?: number;
   getDiffFn?: (repoDir: string) => string;
   sonarContext?: string;
+  /** Other tests in the same fingerprint group: this one fix must make them pass too. */
+  relatedTestIds?: string[];
   /** Injectable for tests: runs `bin args` in `cwd`, returns stdout. */
   execFn?: (bin: string, args: string[], cwd: string, timeoutMs: number) => Promise<string>;
 }
@@ -30,12 +32,20 @@ const defaultExec: NonNullable<TirionFixOptions["execFn"]> = async (bin, args, c
 };
 
 /** Builds the headless prompt handed to Tirion for one fix attempt. */
-export function buildTirionPrompt(diagnosis: Diagnosis, attempt: number, allowedFiles: string[], previous: string[], sonarContext = ""): string {
+export function buildTirionPrompt(
+  diagnosis: Diagnosis,
+  attempt: number,
+  allowedFiles: string[],
+  previous: string[],
+  sonarContext = "",
+  relatedTestIds: string[] = [],
+): string {
   const parts = [
     `Fix the flaky test ${diagnosis.testId} with the smallest real root-cause fix. Attempt ${attempt}.`,
     `Root cause: ${diagnosis.rootCause}`,
     `Evidence: ${diagnosis.evidence}`,
     `Suggested direction: ${diagnosis.suggestedFix}`,
+    ...(relatedTestIds.length ? [`This one fix must also make these tests pass (same root cause): ${relatedTestIds.join(", ")}`] : []),
     `You may edit ONLY these files: ${allowedFiles.join(", ")}.`,
     "Never skip/disable tests, delete or loosen assertions, add retries or sleeps, raise timeouts, or touch package.json.",
     "Keep the diff under 40 changed lines. Do not commit. Reply with a 1-2 sentence summary.",
@@ -60,7 +70,7 @@ export async function proposeFixWithTirion(opts: TirionFixOptions): Promise<FixP
   const allowedFiles = [...allowed];
   const branchName = branchNameFor(opts.diagnosis.testId, opts.attempt);
   const bin = opts.tirionBin ?? process.env.NIGHTSHIFT_TIRION_BIN ?? "tirion";
-  const prompt = buildTirionPrompt(opts.diagnosis, opts.attempt, allowedFiles, opts.previousRejectionReasons ?? [], opts.sonarContext);
+  const prompt = buildTirionPrompt(opts.diagnosis, opts.attempt, allowedFiles, opts.previousRejectionReasons ?? [], opts.sonarContext, opts.relatedTestIds);
 
   opts.log?.append({ type: "fixer.start", runId: opts.runId, testId: opts.diagnosis.testId, attempt: opts.attempt, branchName, allowedFiles, backend: "tirion" });
 

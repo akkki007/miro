@@ -30,6 +30,8 @@ and **SonarQube Cloud** ([project overview](https://sonarcloud.io/project/overvi
 | HTML Morning Report (`reports/<run>.html`): headline number, review commands, what went wrong, cheats blocked | Done, unit tested; also opened from the web app |
 | Fail-fast on rejected API keys: the run fails with a clear message instead of listing every test as unresolved | Done, unit tested |
 | Retryable failures — auth/network/provider errors are not final; `resume` retries them | Done, unit tested |
+| Agent roles and hand-offs: Runner → Triage → Detective → Fixer → Gatekeeper → Verifier → Reporter, each logged as an `agent.handoff` event; shown as a timeline in the web app and Morning Report. The Fixer defaults to Tirion when its CLI is installed | Done, unit + end-to-end tested |
+| Failure fingerprinting and grouped fixes: a Triage step groups flaky tests that fail the same way (error type, normalized message, first own stack frame) into `groups.json`, orders groups by open SonarQube issues then failure rate, and fixes each group once: one diagnosis, one fix, one verification that every member passes. On `demo-repo` the two `cart` tests form one group | Done, unit + workflow tested (incl. resume mid-group) |
 
 ## How it works
 

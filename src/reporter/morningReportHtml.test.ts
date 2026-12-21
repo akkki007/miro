@@ -45,6 +45,30 @@ describe("HTML Morning Report", () => {
     expect(html).toContain("&lt;script&gt;");
   });
 
+  test("shows the agent hand-off timeline, escaping test ids and artifacts", () => {
+    const ev = (from: string, to: string, artifact: string, testId = "t/fixed.test.ts::f") =>
+      ({ ts: "2026-12-21T01:00:00Z", runId: "r1", type: "agent.handoff", from, to, testId, artifact }) as never;
+    const fixed = base({ testId: "t/fixed.test.ts::f", status: "fixed" });
+    const html = renderMorningReportHtml({
+      ...input([fixed]),
+      handoffs: [
+        ev("runner", "triage", "summary.json"),
+        ev("fixer", "gatekeeper", "diff"),
+        ev("gatekeeper", "fixer", "<b>rejected</b>"),
+        ev("fixer", "gatekeeper", "diff"),
+        ev("gatekeeper", "verifier", "ok"),
+        ev("verifier", "reporter", "verified 20/20"),
+        ev("runner", "triage", "x", "<script>bad()</script>"),
+      ],
+    });
+    expect(html).toContain("7 hand-offs, 1 sent back for another try");
+    expect(html).toContain('<span class="tag fixed" title="verified 20/20">Reporter</span>');
+    expect(html).toContain('<i>↩</i><span class="tag warn" title="&lt;b&gt;rejected&lt;/b&gt;">Fixer</span>');
+    expect(html).not.toContain("<script>bad()");
+    expect(html).not.toContain("<b>rejected");
+    expect(renderMorningReportHtml(input([fixed]))).toContain("No agent hand-offs were logged");
+  });
+
   test("review command is a checkout or diff, never a merge", () => {
     expect(reviewCommand(base({ status: "fixed", pr: { branchName: "b", number: 3 } as never }))).toBe("gh pr checkout 3");
     expect(reviewCommand(base({ status: "fixed", pr: { branchName: "nightshift/x-1" } as never }))).toBe("git diff main...nightshift/x-1");

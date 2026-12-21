@@ -1,4 +1,5 @@
-import type { MorningReportInput, TestFixOutcome } from "./morningReport.ts";
+import { handoffLanes, type HandoffLane } from "../tools/handoff.ts";
+import { groupHeadline, groupedRootCauses, type MorningReportInput, type TestFixOutcome } from "./morningReport.ts";
 
 const esc = (v: unknown): string =>
   String(v).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c] as string);
@@ -10,6 +11,23 @@ function duration(a: string, b: string): string {
   const h = Math.floor(s / 3600);
   const m = Math.floor((s % 3600) / 60);
   return h > 0 ? `${h}h ${m}m` : m > 0 ? `${m}m ${s % 60}s` : `${s}s`;
+}
+
+const roleName = (r: string) => r.charAt(0).toUpperCase() + r.slice(1);
+
+/** One lane per test: the agents its work passed through, with what each handed on (hover). */
+function laneHtml(lane: HandoffLane, outcome: TestFixOutcome | undefined): string {
+  const last = lane.stages.length - 1;
+  const steps = lane.stages
+    .map((st, i) => {
+      const cls = st.back ? "warn" : i === last && outcome?.status === "fixed" ? "fixed" : i === last && outcome ? "bad" : "";
+      const title = st.artifact ? ` title="${esc(st.attempt ? `Attempt ${st.attempt}: ${st.artifact}` : st.artifact)}"` : "";
+      const sep = i === 0 ? "" : `<i>${st.back ? "↩" : "→"}</i>`;
+      return `${sep}<span class="tag ${cls}"${title}>${esc(roleName(st.role))}</span>`;
+    })
+    .join("");
+  const more = lane.groupId && outcome?.group ? ` + ${outcome.group.members.length - 1} more (same root cause)` : "";
+  return `<div class="lane"><div class="l">${esc((lane.testId ?? lane.groupId ?? "run") + more)}</div><div class="flow">${steps}</div></div>`;
 }
 
 /** The command a human runs to look at a fix. Never a merge: Night Shift merges nothing. */
@@ -57,6 +75,8 @@ button:hover{box-shadow:0 0 0 1px rgb(0 0 0/.14),0 2px 4px rgb(0 0 0/.07)}
 .fail h3{margin:0;font-size:13px;font-weight:500;overflow-wrap:anywhere}.fail p{margin:6px 0 0;font-size:12px;color:var(--ink-2)}
 .fail+.fail{margin-top:14px;padding-top:14px;border-top:1px solid #f0f0f0}
 .empty{font-size:13px;color:var(--ink-3)}
+.lane+.lane{margin-top:12px;padding-top:12px;border-top:1px solid #f0f0f0}.lane .l{font-size:12.5px;overflow-wrap:anywhere}
+.flow{display:flex;flex-wrap:wrap;align-items:center;gap:4px;margin-top:6px}.flow i{font-style:normal;font-size:11px;color:var(--ink-3)}
 footer{margin-top:40px;border-top:1px solid #e9e9e9;background:#fff;padding:26px var(--g);font-size:11px;color:#86868a;line-height:16px}
 @media(max-width:640px){:root{--g:22px}main{padding:24px 12px 48px}h1{font-size:24px;line-height:28px}.lede{margin-top:70px}.stats{grid-template-columns:1fr}.stats hr{display:none}}
 @media print{.cmd button{display:none}main{padding:0}.card{box-shadow:none}}
@@ -99,6 +119,19 @@ export function renderMorningReportHtml(input: MorningReportInput): string {
     .map(({ o, a, rules }) => `<tr><td>${esc(o.testId)}</td><td>#${a.attempt}</td><td>${rules.map((r) => `<span class="tag bad">${esc(r)}</span>`).join(" ")}</td><td>${o.status === "fixed" ? "Yes" : "No"}</td></tr>`)
     .join("");
 
+  const lanes = handoffLanes(input.handoffs ?? []);
+  const handoffCount = input.handoffs?.length ?? 0;
+  const sentBack = lanes.reduce((n, l) => n + l.stages.filter((st) => st.back).length, 0);
+  const laneHtmlAll = lanes.map((l) => laneHtml(l, outcomes.find((o) => o.testId === l.testId))).join("");
+
+  const grouped = groupedRootCauses(outcomes);
+  const groupedHtml = grouped
+    .map(
+      (g) =>
+        `<div class="fail"><h3>${esc(groupHeadline(g))} <span class="tag ${g.status === "fixed" ? "fixed" : "bad"}">${esc(g.category ?? g.status)}</span></h3>${g.members.map((m) => `<p>${esc(m)}</p>`).join("")}${g.status === "fixed" ? "" : `<p><b>Why it stopped:</b> ${esc(g.finalReason)}</p>`}</div>`,
+    )
+    .join("");
+
   const sonarCount = outcomes.reduce((n, o) => n + (o.sonarIssues?.length ?? 0), 0);
 
   return `<!doctype html>
@@ -125,11 +158,17 @@ ${commands.length ? commands.map(({ o, cmd }) => `<div class="panel"><div class=
 <section><p class="eyebrow">What worked</p><h2>Fixed and proven (${fixed.length})</h2>
 <div class="panel">${fixed.length ? `<table><thead><tr><th>Test</th><th>Cause</th><th>Before</th><th>After</th><th>Gate</th></tr></thead><tbody>${fixedRows}</tbody></table>` : `<div class="empty">No fixes were ready in this run.</div>`}</div></section>
 
-<section><p class="eyebrow">What went wrong</p><h2>Rejected and unresolved (${problems.length})</h2>
+${grouped.length ? `<section><p class="eyebrow">Grouped root causes</p><h2>${grouped.length} shared root cause${grouped.length === 1 ? "" : "s"}, each diagnosed and fixed once</h2>
+<div class="panel">${groupedHtml}</div></section>
+
+` : ""}<section><p class="eyebrow">What went wrong</p><h2>Rejected and unresolved (${problems.length})</h2>
 <div class="panel">${problems.length ? problemHtml : `<div class="empty">Every detected flaky test was resolved.</div>`}</div></section>
 
 <section><p class="eyebrow">Cheats blocked</p><h2>${cheats.length} fix${cheats.length === 1 ? "" : "es"} rejected for hiding the problem</h2>
 <div class="panel">${cheats.length ? `<table><thead><tr><th>Test</th><th>Attempt</th><th>Rules broken</th><th>Recovered</th></tr></thead><tbody>${cheatHtml}</tbody></table>` : `<div class="empty">No cheat fixes were attempted.</div>`}</div></section>
+
+<section><p class="eyebrow">How the agents worked</p><h2>${handoffCount} hand-off${handoffCount === 1 ? "" : "s"}, ${sentBack} sent back for another try</h2>
+<div class="panel">${lanes.length ? laneHtmlAll : `<div class="empty">No agent hand-offs were logged in this run.</div>`}</div></section>
 
 <section><p class="eyebrow">The shift in numbers</p><h2>Cost and resilience</h2>
 <div class="stats"><div><div class="n">$${input.budget.spentUsd.toFixed(2)}</div><div class="l">of $${input.budget.budgetUsd.toFixed(2)} budget</div><div class="l2">${input.budget.calls} model calls</div></div><hr>

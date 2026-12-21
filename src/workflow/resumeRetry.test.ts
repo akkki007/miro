@@ -4,6 +4,7 @@ import type { ModelProvider } from "@future-agi/omega-core";
 import { expect, test } from "vitest";
 import { tempDir } from "../runner/testHelpers.ts";
 import type { RunTestsFn } from "../runner/batch.ts";
+import { readHandoffs } from "../tools/handoff.ts";
 import { resumeNightShift, startNightShift, type NightShiftEnv } from "./nightshift.ts";
 
 const TEST_ID = "test/flaky/jobs.test.ts::background job completes";
@@ -94,6 +95,18 @@ test("transient diagnosis failure is retried on resume, and fixes can be handed 
   expect(tirionCalls[0]?.[1]).toBe("--prompt");
   expect(second.fixed).toBe(1);
   expect(second.unresolved).toBe(0);
+
+  // The resume re-queued the test without logging its Runner/Triage hand-offs a second time.
+  const handoffs = readHandoffs(second.logPath).map((h) => `${h.from}>${h.to}`);
+  expect(handoffs).toEqual([
+    "runner>triage",
+    "triage>detective",
+    "detective>reporter",
+    "detective>fixer",
+    "fixer>gatekeeper",
+    "gatekeeper>verifier",
+    "verifier>reporter",
+  ]);
 });
 
 test("an invalid API key fails the run loudly (and resume can continue) instead of reporting 'unresolved'", async () => {

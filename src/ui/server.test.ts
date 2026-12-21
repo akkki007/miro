@@ -96,6 +96,31 @@ describe("Miro app server", () => {
     expect((await call(`/api/runs/${run.json.runId}`)).json.state).toBe("stopped");
   });
 
+  test("run view shows the agent hand-off timeline from the run log", async () => {
+    const { call, root } = await start();
+    const repo = (await call("/api/repos", "POST", { source: makeRepo() })).json;
+    const run = (await call(`/api/repos/${repo.id}/runs`, "POST", { mode: "hunt", reruns: 20 })).json;
+    expect(run.handoffs).toEqual([]);
+    expect((await call("/api/overview")).json.defaultFixer).toBe("omega");
+
+    mkdirSync(join(root, "runs"), { recursive: true });
+    const line = (from: string, to: string) =>
+      JSON.stringify({ ts: "2026-12-21T00:00:00Z", type: "agent.handoff", runId: run.runId, from, to, testId: "t::a", artifact: `${from} out` });
+    writeFileSync(join(root, "runs", `${run.runId}.jsonl`), `${line("runner", "triage")}\n${line("triage", "detective")}\n`);
+    const view = (await call(`/api/runs/${run.runId}`)).json;
+    expect(view.handoffs).toHaveLength(1);
+    expect(view.handoffs[0].stages.map((s: { role: string }) => s.role)).toEqual(["runner", "triage", "detective"]);
+    expect(view.groups).toEqual([]);
+
+    const runDir = join(root, ".nightshift", "runs", run.runId);
+    mkdirSync(runDir, { recursive: true });
+    writeFileSync(join(runDir, "groups.json"), JSON.stringify({ groups: [
+      { groupId: "g-1", key: "k", lead: "t::a", members: ["t::a", "t::b"], openSonarIssues: 0, maxFailureRate: 0.2 },
+      { groupId: "g-2", key: "k2", lead: "t::c", members: ["t::c"], openSonarIssues: 0, maxFailureRate: 0.1 },
+    ] }));
+    expect((await call(`/api/runs/${run.runId}`)).json.groups).toEqual([{ groupId: "g-1", lead: "t::a", members: ["t::a", "t::b"] }]);
+  });
+
   test("blocks foreign hosts, non-JSON writes and path traversal", async () => {
     const { call, rawStatus } = await start();
     expect(await rawStatus("/api/overview", "evil.example")).toBe(403);

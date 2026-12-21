@@ -4,6 +4,7 @@ import type { BudgetState } from "../agents/budget.ts";
 import type { Diagnosis } from "../agents/detective.ts";
 import type { GateDecision } from "../gatekeeper/gate.ts";
 import type { DetectionSummary } from "../runner/detect.ts";
+import { handoffLanes, type HandoffEvent } from "../tools/handoff.ts";
 import type { Logger } from "../tools/log.ts";
 import type { VerificationSummary } from "../verifier/verify.ts";
 import { renderMorningReportHtml } from "./morningReportHtml.ts";
@@ -34,6 +35,8 @@ export interface TestFixOutcome {
   retryable?: boolean;
   /** Open SonarQube issues the agents were shown for the files involved. */
   sonarIssues?: { rule: string; severity: string; file: string; line?: number; message: string }[];
+  /** Set when this test shared a failure fingerprint with others and was fixed together with them. */
+  group?: { groupId: string; lead: string; members: string[] };
 }
 
 export interface MorningReportInput {
@@ -45,6 +48,8 @@ export interface MorningReportInput {
   budget: BudgetState;
   resumesSurvived?: number;
   awaitingApproval?: boolean;
+  /** `agent.handoff` events from the run log, in order. */
+  handoffs?: HandoffEvent[];
 }
 
 const pct = (rate: number) => `${(rate * 100).toFixed(rate < 0.1 ? 1 : 0)}%`;
@@ -58,6 +63,36 @@ function formatDuration(startedAt: string, finishedAt: string): string {
   if (hrs > 0) return `${hrs}h ${mins}m ${secs}s`;
   if (mins > 0) return `${mins}m ${secs}s`;
   return `${secs}s`;
+}
+
+export interface GroupedRootCause {
+  groupId: string;
+  status: TestFixOutcome["status"];
+  category?: string;
+  members: string[];
+  finalReason: string;
+}
+
+/** Fingerprint groups of 2+ tests that were handled with one diagnosis and one fix. */
+export function groupedRootCauses(outcomes: TestFixOutcome[]): GroupedRootCause[] {
+  const byGroup = new Map<string, GroupedRootCause>();
+  for (const o of outcomes) {
+    if (!o.group || byGroup.has(o.group.groupId)) continue;
+    byGroup.set(o.group.groupId, {
+      groupId: o.group.groupId,
+      status: o.status,
+      category: o.diagnosis?.category,
+      members: o.group.members,
+      finalReason: o.finalReason,
+    });
+  }
+  return [...byGroup.values()];
+}
+
+/** "1 fix resolved 2 tests", or what happened instead. */
+export function groupHeadline(g: GroupedRootCause): string {
+  if (g.status === "fixed") return `1 fix resolved ${g.members.length} tests`;
+  return `${g.members.length} tests share one root cause, ${g.status}`;
 }
 
 /**
@@ -126,6 +161,17 @@ export function renderMorningReport(input: MorningReportInput): string {
     lines.push(``);
   }
 
+  const grouped = groupedRootCauses(input.outcomes);
+  if (grouped.length > 0) {
+    lines.push(`## Grouped Root Causes (${grouped.length})`, ``);
+    for (const g of grouped) {
+      const cat = g.category ? ` (\`${g.category}\`)` : "";
+      const why = g.status === "fixed" ? "" : ` — ${g.finalReason}`;
+      lines.push(`- **${groupHeadline(g)}**${cat}: ${g.members.map((m) => `\`${m}\``).join(", ")}${why}`);
+    }
+    lines.push(``);
+  }
+
   lines.push(`## Anti-Cheat Gatekeeper Blocks (${cheatRejections.length})`, ``);
   if (cheatRejections.length === 0) {
     lines.push(`No cheat fixes were attempted in this run.`, ``);
@@ -155,6 +201,17 @@ export function renderMorningReport(input: MorningReportInput): string {
       lines.push(`- **Outcome:** ${o.finalReason}`);
       lines.push(``);
     }
+  }
+
+  const lanes = handoffLanes(input.handoffs ?? []);
+  if (lanes.length > 0) {
+    lines.push(`## Agent Hand-offs`, ``);
+    for (const lane of lanes) {
+      const path = lane.stages.map((st) => (st.back ? `↩ ${st.role}` : st.role)).join(" → ");
+      const label = `\`${lane.testId ?? lane.groupId ?? "run"}\`${lane.groupId ? ` (group ${lane.groupId})` : ""}`;
+      lines.push(`- ${label}: ${path}`);
+    }
+    lines.push(``);
   }
 
   lines.push(`---`);

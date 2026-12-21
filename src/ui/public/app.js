@@ -1,6 +1,6 @@
 /* Miro app: vanilla JS, no build step. All text goes through textContent, never innerHTML. */
 const $ = (sel) => document.querySelector(sel);
-const state = { repos: [], runs: [], services: [], open: new Set(), opts: {}, reports: {}, logs: {} };
+const state = { repos: [], runs: [], services: [], defaultFixer: "omega", open: new Set(), opts: {}, reports: {}, logs: {} };
 
 function h(tag, props = {}, ...kids) {
   const el = document.createElement(tag);
@@ -55,7 +55,49 @@ function renderServices() {
 }
 
 function optsFor(id) {
-  return (state.opts[id] ??= { mode: "hunt", reruns: 50, verifyRuns: 200, fixer: "omega" });
+  return (state.opts[id] ??= { mode: "hunt", reruns: 50, verifyRuns: 200, fixer: state.defaultFixer });
+}
+
+const roleName = (r) => r.charAt(0).toUpperCase() + r.slice(1);
+
+function laneLabel(run, lane) {
+  const group = lane.groupId && run.groups?.find((g) => g.groupId === lane.groupId);
+  const name = lane.testId ?? lane.groupId ?? "run";
+  return group ? `${name} + ${group.members.length - 1} more (same root cause)` : name;
+}
+
+/** Tests that share a failure fingerprint: one diagnosis and one fix covers them all. */
+function groupBlock(run) {
+  if (!run.groups?.length) return null;
+  return h("div", { class: "groups" },
+    run.groups.map((g) => {
+      const o = run.outcomes.find((x) => x.testId === g.lead);
+      const label = o?.status === "fixed" ? `1 fix resolved ${g.members.length} tests` : `${g.members.length} tests share one root cause`;
+      return h("div", { class: "group" },
+        h("span", { class: `tag ${o ? o.status : ""}` }, label),
+        h("ul", {}, g.members.map((m) => h("li", { class: "id" }, m))));
+    }));
+}
+
+/** Hand-off timeline: one lane per test, showing which agent passed work to which (hover for the artifact). */
+function handoffBlock(run) {
+  if (!run.handoffs?.length) return null;
+  const back = run.handoffs.reduce((n, l) => n + l.stages.filter((s) => s.back).length, 0);
+  return h("div", { class: "handoffs" },
+    h("p", { class: "bar-note" }, `Agent hand-offs${back ? ` · ${back} sent back for another try` : ""}`),
+    run.handoffs.map((lane) => {
+      const outcome = run.outcomes.find((o) => o.testId === lane.testId);
+      const last = lane.stages.length - 1;
+      return h("div", { class: "lane" },
+        h("div", { class: "id" }, laneLabel(run, lane)),
+        h("div", { class: "flow" }, lane.stages.map((st, i) => [
+          i > 0 && h("i", { "aria-hidden": "true" }, st.back ? "↩" : "→"),
+          h("span", {
+            class: `tag ${st.back ? "back" : i === last && outcome ? outcome.status : ""}`,
+            title: st.artifact ? `${st.attempt ? `Attempt ${st.attempt}: ` : ""}${st.artifact}${st.ts ? ` · ${new Date(st.ts).toLocaleTimeString()}` : ""}` : null,
+          }, `${st.back ? "back to " : ""}${roleName(st.role)}`),
+        ])));
+    }));
 }
 
 function runBlock(run) {
@@ -88,6 +130,8 @@ function runBlock(run) {
         return h("tr", {}, h("td", { class: "num" }, pct(f.failureRate)), h("td", { class: "id" }, f.id),
           run.outcomes.length ? h("td", {}, o ? h("span", { class: `tag ${o.status}`, title: o.reason }, o.status) : "") : null);
       }))),
+    groupBlock(run),
+    handoffBlock(run),
     state.reports[run.runId] && h("pre", { class: "report" }, state.reports[run.runId]),
     state.logs[run.runId] !== undefined && h("pre", { class: "report" }, state.logs[run.runId] || "No log yet."),
   );
@@ -157,7 +201,7 @@ async function act(path, method = "POST") {
 async function refresh() {
   try {
     const data = await api("/api/overview");
-    Object.assign(state, { repos: data.repos, runs: data.runs, services: data.services });
+    Object.assign(state, { repos: data.repos, runs: data.runs, services: data.services, defaultFixer: data.defaultFixer ?? "omega" });
     renderServices();
     // Don't rebuild the list while someone is typing in a start panel.
     if (!document.activeElement?.closest?.(".start")) renderRepos();
