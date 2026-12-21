@@ -60,6 +60,24 @@ describe("token prices for the spend cap", () => {
 });
 
 describe("repoTools security & scoping", () => {
+  // Model providers reject the whole request over one bad tool schema (a real run failed on "string?").
+  test("every model-facing tool has a plain JSON Schema with real types", async () => {
+    const dir = tempDir("ns-schema-");
+    const tools = [...createReadOnlyRepoTools(dir), createScopedWriteTool(dir, ["test/a.test.ts"])];
+    const types = new Set(["string", "number", "integer", "boolean", "object", "array", "null"]);
+    for (const t of tools) {
+      const schema = t.inputSchema as { type: string; properties: Record<string, { type: string | string[] }>; required?: string[]; additionalProperties?: boolean };
+      expect(schema.type, t.name).toBe("object");
+      expect(schema.additionalProperties, t.name).toBe(false);
+      for (const [key, prop] of Object.entries(schema.properties)) {
+        for (const ty of [prop.type].flat()) expect(types.has(ty), `${t.name}.${key}: ${ty}`).toBe(true);
+        expect(schema.required, `${t.name}.${key} must be required (use a null type for optional)`).toContain(key);
+      }
+    }
+    const list = tools.find((t) => t.name === "list_files")!;
+    expect(await list.execute({ subdir: null } as never, {} as never)).toMatchObject({ error: null });
+  });
+
   test("blocks path traversal and forbidden dependency edits", () => {
     const dir = tempDir("ns-repo-");
     mkdirSync(join(dir, "test"), { recursive: true });

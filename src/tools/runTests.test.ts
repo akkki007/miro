@@ -1,4 +1,4 @@
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, test } from "vitest";
@@ -72,9 +72,42 @@ describe("runTests", () => {
     ).rejects.toThrow("Vitest is not installed");
   });
 
-  test("rejects when the run produces no report", { timeout: 60_000 }, async () => {
+  /** A repo whose "vitest" is a script we control. */
+  function fakeVitestRepo(script: string): string {
+    const repo = mkdtempSync(join(tmpdir(), "ns-fakevitest-"));
+    writeFileSync(join(repo, "package.json"), "{}");
+    mkdirSync(join(repo, "node_modules", "vitest"), { recursive: true });
+    writeFileSync(join(repo, "node_modules", "vitest", "package.json"), JSON.stringify({ name: "vitest", bin: { vitest: "fake.mjs" } }));
+    writeFileSync(join(repo, "node_modules", "vitest", "fake.mjs"), script);
+    return repo;
+  }
+
+  test("rejects when the run produces no report", { timeout: 30_000 }, async () => {
+    const repo = fakeVitestRepo("process.exit(1);\n");
     await expect(
-      runTests({ repoDir: fixture, runId: "t", batchId: "b2", shuffleSeed: 1, outputDir: outputDir(), timeoutMs: 1 }),
-    ).rejects.toThrow("produced no report");
+      runTests({ repoDir: repo, runId: "t", batchId: "b2", shuffleSeed: 1, outputDir: outputDir(), timeoutMs: 20_000 }),
+    ).rejects.toThrow("produced no report (exit 1)");
+  });
+
+  // On Linux and macOS, killing only Vitest's main process can leave its workers running.
+  test("on timeout, stops Vitest and every worker it started, and fails at once", { timeout: 30_000 }, async () => {
+    const repo = fakeVitestRepo(
+      [
+        'import { spawn } from "node:child_process";',
+        'import { writeFileSync } from "node:fs";',
+        'const worker = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: ["ignore", "inherit", "inherit"] });',
+        'writeFileSync("worker.pid", String(worker.pid));',
+        "setInterval(() => {}, 1000);",
+      ].join("\n"),
+    );
+    const started = Date.now();
+    await expect(
+      runTests({ repoDir: repo, runId: "t", batchId: "b4", shuffleSeed: 1, outputDir: outputDir(), timeoutMs: 3_000 }),
+    ).rejects.toThrow("timed out after 3000 ms");
+    expect(Date.now() - started).toBeLessThan(10_000);
+
+    const workerPid = Number(readFileSync(join(repo, "worker.pid"), "utf8"));
+    await new Promise((r) => setTimeout(r, 500));
+    expect(() => process.kill(workerPid, 0)).toThrow(); // the worker is gone too
   });
 });

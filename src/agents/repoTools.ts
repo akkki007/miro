@@ -51,9 +51,16 @@ export function createReadOnlyRepoTools(repoDir: string): ToolDefinition[] {
   const listFiles = tool({
     name: "list_files",
     description: "List files in the repository under test (up to 200 files).",
-    inputSchema: { subdir: "string?" },
+    // Full JSON Schema: Omega's shorthand makes every key required and has no optional form.
+    // A nullable required field is valid for OpenAI in both strict and non-strict tool calling.
+    inputSchema: {
+      type: "object",
+      properties: { subdir: { type: ["string", "null"], description: "Directory to list, relative to the repo root; null for the root." } },
+      required: ["subdir"],
+      additionalProperties: false,
+    },
     annotations: { readOnly: true, idempotent: true },
-    execute: ({ subdir }: { subdir?: string }) => {
+    execute: ({ subdir }: { subdir?: string | null }) => {
       const target = subdir ? safeRepoPath(root, subdir).abs : root;
       if (!existsSync(target) || !statSync(target).isDirectory()) {
         return { error: `Directory not found: ${subdir ?? "."}`, files: [] as string[] };
