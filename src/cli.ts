@@ -20,6 +20,7 @@ import {
 } from "./runner/detect.ts";
 import { assertRunId, latestRun, readJson, runPaths, type RunMeta } from "./runner/runState.ts";
 import { DEFAULT_PRICES, pricesFromEnv } from "./agents/budget.ts";
+import { keepAwake } from "./tools/keepAwake.ts";
 import { alertConfigFromEnv } from "./reporter/webhook.ts";
 import { resumeNightShift, startNightShift, type NightShiftResult } from "./workflow/nightshift.ts";
 import { isShift, loadCycles, parseInterval, resumeShift, startShift, type ShiftResult } from "./workflow/shift.ts";
@@ -154,6 +155,8 @@ async function main(argv: string[]): Promise<number> {
   const alert = alertConfigFromEnv(process.env);
   // NIGHTSHIFT_PRICE_INPUT_PER_M / NIGHTSHIFT_PRICE_OUTPUT_PER_M: the model's prices, so the spend cap is real.
   const prices = pricesFromEnv(process.env);
+  // A shift keeps the machine awake while it runs (NIGHTSHIFT_KEEP_AWAKE=0 turns that off).
+  const awake = process.env.NIGHTSHIFT_KEEP_AWAKE?.trim() === "0" ? {} : { keepAwake: () => keepAwake() };
   if (["hunt", "shift", "resume"].includes(command) && prices === DEFAULT_PRICES) {
     console.warn("Note: the spend cap uses gpt-5-nano prices. Set NIGHTSHIFT_PRICE_INPUT_PER_M and NIGHTSHIFT_PRICE_OUTPUT_PER_M in .env for your model.");
   }
@@ -230,6 +233,7 @@ async function main(argv: string[]): Promise<number> {
           alert,
           prices,
           force: values.force,
+          ...awake,
         },
         values["run-id"],
       );
@@ -239,7 +243,7 @@ async function main(argv: string[]): Promise<number> {
       const runId = pickRun();
       if (isShift(stateDir, runId)) {
         return printShiftResult(
-          await resumeShift(runId, { stateDir, logDir: values["log-dir"], reportsDir, fixerBackend: fixerOption(values.fixer), force: values.force, alert, prices }),
+          await resumeShift(runId, { stateDir, logDir: values["log-dir"], reportsDir, fixerBackend: fixerOption(values.fixer), force: values.force, alert, prices, ...awake }),
         );
       }
       const paths = runPaths(stateDir, runId);

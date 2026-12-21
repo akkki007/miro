@@ -186,7 +186,13 @@ describe("overnight shift", { timeout: 60_000 }, () => {
       if (!alive) throw new Error("simulated kill while sleeping before cycle 2");
     });
     const det = detective();
-    const providers = { detectiveProvider: det, fixerProvider: fixer() };
+    // The machine is kept awake for each process's part of the shift, and always let go.
+    const awake = { started: 0, stopped: 0 };
+    const keepAwake = () => {
+      awake.started += 1;
+      return { method: "test", active: true, stop: () => { awake.stopped += 1; } };
+    };
+    const providers = { detectiveProvider: det, fixerProvider: fixer(), keepAwake };
 
     const first = await startShift(config(makeRepo(dir)), { hours: 0.05, intervalMs: 60_000 }, { ...env, ...providers }, "shift-t2");
     expect(first.status).toBe("failed");
@@ -207,6 +213,8 @@ describe("overnight shift", { timeout: 60_000 }, () => {
     expect(log.find((e) => e.type === "shift.resumed")).toMatchObject({ completedCycles: 1 });
     expect(log.filter((e) => e.type === "shift.resumed")).toHaveLength(1);
     expect(loadHistory(second.historyPath).appliedRuns).toEqual(["shift-t2-c1", "shift-t2-c2", "shift-t2-c3"]);
+    expect(awake).toEqual({ started: 2, stopped: 2 });
+    expect(log.filter((e) => e.type === "shift.keep_awake")).toHaveLength(2);
   });
 });
 

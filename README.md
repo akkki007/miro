@@ -35,6 +35,8 @@ and **SonarQube Cloud** ([project overview](https://sonarcloud.io/project/overvi
 | Cost of flakiness (estimate): detection records the wall time of every suite run; P(red build) = 1 − Π(1 − rate), red builds and CI hours a month before and after the verified fixes (`ciRunsPerMonth` in the config, default 600); ranked offenders in the web app, figures in the Morning Report, each labelled an estimate with its assumptions | Done, unit tested; on a real 20-rerun `demo-repo` detection: 74% of CI runs red from flakes, ≈ 446 red builds a month |
 | Overnight shift (`nightshift shift --hours 7 --interval 45m`): an Omega workflow with one checkpointed step per cycle. Each cycle first re-checks every verified fix (re-applies its diff in a fresh workspace and reruns its tests) to catch regressions, then hunts flaky tests that are new or regressed, leaving alone tests an earlier cycle already handled. Per-test state (healthy, flaky, fixed, regressed) and every transition go to `runs/history.json`. Shift report with a "Regressed since last fix" section; per-test status strip and cycle table in the web app ("Overnight shift" in the start panel) | Done, unit tested with an injected clock (several cycles, a caught regression, a kill and resume) and a real `SIGKILL` crash-resume test of the CLI |
 | Alerts and a nightly schedule: with `NIGHTSHIFT_WEBHOOK_URL` set, an Omega `send_alert` step posts a Slack-compatible summary (headline, estimated CI time saved, what went wrong, report link) once the report is written: once per hunt, once per shift. The attempt is recorded in `alert.json` before the request goes out, so a resume never posts twice, and the URL is never logged. `.github/workflows/nightshift.yml` runs a hunt on `demo-repo` nightly and from the Actions tab, with a spend cap, skips cleanly without a model key secret, and uploads `runs/` and `reports/` | Done, unit + workflow tested (one post across a resume that re-runs every step) |
+| Live run against a real model (`gpt-6-luna`): the agents call OpenAI's Responses API (tools and reasoning together; prompts not stored), every model-facing tool schema is checked, and the spend cap uses the model's real prices (`NIGHTSHIFT_PRICE_*_PER_M`). A run stopped by a rejected key logs the provider's own reason with credentials masked | Done; first real hunt on `demo-repo` (`runs/a1-check.jsonl`): 6 of 7 flaky tests fixed and verified 20/20 for $0.0066 |
+| Shift keeps the machine awake (Windows power request, `caffeinate`, `systemd-inhibit`) and lets it sleep again when the shift ends or its process dies; `NIGHTSHIFT_KEEP_AWAKE=0` turns it off | Done, unit tested; on Windows also with the real helper |
 
 ## How it works
 
@@ -67,6 +69,25 @@ Miro rejects fixes that hide flakiness instead of solving it:
 - Node.js 22.18 or newer (TypeScript runs directly with Node's type stripping)
 - npm
 - `OPENAI_API_KEY` or `OPENROUTER_API_KEY` in `.env` for live Detective/Fixer/Reviewer runs (see `.env.example`)
+- Optional: the Tirion CLI, to use Tirion as the Fixer. Without it the hunt uses the Omega model agent automatically
+
+## Set up on a new machine
+
+```bash
+git clone https://github.com/akkki007/miro.git && cd miro
+node --version                 # must print v22.18 or newer
+npm ci                         # installs Miro and demo-repo's dependencies (npm workspace)
+cp .env.example .env           # then put your model key in .env (Windows: copy .env.example .env)
+npm run typecheck && npm test  # everything should pass
+
+# A short real hunt on demo-repo (a few minutes, a few cents):
+npm run nightshift -- hunt --run-id my-first-hunt --reruns 20 --batch-size 10 --verify-runs 20
+# Then open reports/my-first-hunt.html in a browser.
+```
+
+`.env.example` lists every setting, each with a comment. Only the model key is required.
+
+Before a long `shift`, keep the machine plugged in. The shift asks the OS not to sleep while it runs (a Windows power request, `caffeinate` on macOS, `systemd-inhibit` on Linux), but a closed laptop lid or a manual sleep still stops it, and the shift's clock keeps running.
 
 ## Quick start
 

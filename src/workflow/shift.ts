@@ -22,6 +22,7 @@ import { estimateImpact } from "../tools/impact.ts";
 import { acquireLock, assertRunId, readJson, runPaths, setLatestRun, writeJsonAtomic } from "../runner/runState.ts";
 import { GIT } from "../tools/binaries.ts";
 import { applyRun, fixesToRecheck, handledTests, loadHistory, saveHistory, type StoredFix } from "../tools/history.ts";
+import type { KeepAwakeHandle } from "../tools/keepAwake.ts";
 import { createLogger, type Logger } from "../tools/log.ts";
 import { verifyFix } from "../verifier/verify.ts";
 import {
@@ -82,6 +83,8 @@ export interface ShiftEnv
   sleep?: (ms: number) => Promise<void>;
   /** Reruns per regression check (default min(verifyRuns, 20)). */
   regressionRuns?: number;
+  /** Keeps the machine awake for the shift (the CLI passes `keepAwake` from tools/keepAwake.ts). */
+  keepAwake?: () => KeepAwakeHandle;
 }
 
 export interface ShiftResult {
@@ -484,9 +487,22 @@ export async function startShift(
       repoDir: config.repoDir,
       budgetUsd: config.budgetUsd,
     });
-    return await executeShift(meta, { ...env, publishPrs: meta.publishPrs }, false);
+    return await withKeepAwake(env, shiftId, () => executeShift(meta, { ...env, publishPrs: meta.publishPrs }, false));
   } finally {
     release();
+  }
+}
+
+/** Runs the shift with the machine kept awake (when asked), and lets it sleep again afterwards. */
+async function withKeepAwake<T>(env: ShiftEnv, shiftId: string, run: () => Promise<T>): Promise<T> {
+  const awake = env.keepAwake?.();
+  if (awake) {
+    createLogger(join(env.logDir, `${shiftId}.jsonl`), env.now).append({ type: "shift.keep_awake", runId: shiftId, active: awake.active, method: awake.method });
+  }
+  try {
+    return await run();
+  } finally {
+    awake?.stop();
   }
 }
 
@@ -499,7 +515,7 @@ export async function resumeShift(shiftId: string, env: ShiftEnv): Promise<Shift
     const meta = readJson<ShiftMeta>(paths.shift);
     meta.resumes += 1;
     writeJsonAtomic(paths.shift, meta);
-    return await executeShift(meta, { ...env, publishPrs: meta.publishPrs }, true);
+    return await withKeepAwake(env, meta.shiftId, () => executeShift(meta, { ...env, publishPrs: meta.publishPrs }, true));
   } finally {
     release();
   }

@@ -205,6 +205,17 @@ export function resolveFixerBackend(explicit?: "omega" | "tirion", procEnv: Node
 
 const AUTH_HELP = "The model provider rejected the API key. Fix OPENAI_API_KEY / OPENROUTER_API_KEY in .env, then run `nightshift resume` to continue.";
 
+/** Masks anything that looks like a credential (API keys, bearer tokens) before text reaches a log. */
+export function redactSecrets(text: string): string {
+  return text.replaceAll(/\b[spr]k-[\w-]{4,}/g, (m) => `${m.slice(0, 3)}…`).replaceAll(/Bearer\s+\S+/gi, "Bearer …");
+}
+
+/** The provider's own reason for a failure, on one line, with credentials masked. */
+export function providerReason(err: unknown): string {
+  const msg = err instanceof Error ? err.message : String(err);
+  return redactSecrets(msg).replaceAll(/\s+/g, " ").trim().slice(0, 400);
+}
+
 function outcomeBase(flakyTest: FlakinessStat, failingSeeds: number[]) {
   return {
     testId: flakyTest.id,
@@ -452,6 +463,13 @@ async function executePipeline(
     deadlineMs: number;
   }
 
+  /** A rejected key stops the run. The log keeps the provider's own reason (credentials masked). */
+  const authRejected = (err: unknown, testId: string): Error => {
+    const reason = providerReason(err);
+    log.append({ type: "model.auth_rejected", runId: meta.runId, testId, reason });
+    return new Error(`${AUTH_HELP} Provider said: ${reason}`);
+  };
+
   /**
    * Diagnoses, fixes, gates and verifies one fingerprint group as a unit: one Detective call on the
    * lead, one fix, one multi-target verification. Writes one outcome file per member.
@@ -512,7 +530,7 @@ async function executePipeline(
         writeJsonAtomic(lead.diagFile, diagnosis);
       }
     } catch (err) {
-      if (isAuthError(err)) throw new Error(AUTH_HELP);
+      if (isAuthError(err)) throw authRejected(err, lead.stat.id);
       const msg = err instanceof Error ? err.message : String(err);
       finish({
         status: "unresolved",
@@ -666,7 +684,7 @@ async function executePipeline(
         };
         break;
       } catch (err) {
-        if (isAuthError(err)) throw new Error(AUTH_HELP);
+        if (isAuthError(err)) throw authRejected(err, lead.stat.id);
         const msg = err instanceof Error ? err.message : String(err);
         attempts.push({ attempt, branchName, status: "error", error: msg });
         if (err instanceof BudgetExceededError) {
