@@ -1,6 +1,6 @@
 // Usage: node src/flake-check.ts [runs=30]
 // Reruns the demo repo's suite and prints each test's failure rate.
-import { randomUUID } from "node:crypto";
+import { randomInt, randomUUID } from "node:crypto";
 import { summarize } from "./tools/flakiness.ts";
 import { createLogger } from "./tools/log.ts";
 import { runTests, type TestResult } from "./tools/runTests.ts";
@@ -18,7 +18,7 @@ log.append({ type: "flake_check.start", runId, runs, repoDir: config.repoDir });
 
 const all: TestResult[][] = [];
 for (let i = 1; i <= runs; i++) {
-  const seed = Math.floor(Math.random() * 2 ** 31);
+  const seed = randomInt(2 ** 31);
   const { results } = await runTests({
     repoDir: config.repoDir,
     runId,

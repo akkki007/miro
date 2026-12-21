@@ -65,7 +65,7 @@ jobs:
 
       - name: Install
         if: steps.key.outputs.ready == 'true'
-        run: npm ci
+        run: npm ci --ignore-scripts
 
       - name: Hunt flaky tests on demo-repo
         if: steps.key.outputs.ready == 'true'
