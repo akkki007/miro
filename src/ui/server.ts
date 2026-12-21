@@ -1,8 +1,8 @@
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { delimiter, extname, join, normalize, resolve, sep } from "node:path";
+import { delimiter, extname, join, relative, resolve, sep } from "node:path";
 import { readJson, runPaths, writeJsonAtomic, assertRunId } from "../runner/runState.ts";
 import type { DetectionSummary } from "../runner/detect.ts";
 import { RepoRegistry, type RepoRecord } from "./repos.ts";
@@ -47,6 +47,10 @@ const isAlive = (pid: number): boolean => {
 
 const onPath = (bin: string, env: NodeJS.ProcessEnv): boolean =>
   (env.PATH ?? "").split(delimiter).some((d) => d && existsSync(join(d, bin)));
+
+function listFiles(dir: string): string[] {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? listFiles(join(dir, e.name)) : [join(dir, e.name)]));
+}
 
 class HttpError extends Error {
   status: number;
@@ -289,9 +293,10 @@ export function createUiServer(opts: UiServerOptions = {}): Server {
 
     // Static assets from src/ui/public. "/" is the app shell.
     if (method !== "GET") throw new HttpError(405, "Method not allowed.");
-    const rel = path === "/" ? "index.html" : normalize(path).replace(/^([/\\])+/, "");
-    const file = resolve(publicDir, rel);
-    if (!file.startsWith(publicDir + sep) || !existsSync(file) || !statSync(file).isFile()) throw new HttpError(404, "Not found.");
+    // The file served always comes from a directory listing, never from the request path itself.
+    const wanted = path === "/" ? "index.html" : path.replace(/^\/+/, "");
+    const file = listFiles(publicDir).find((f) => relative(publicDir, f).split(sep).join("/") === wanted);
+    if (!file) throw new HttpError(404, "Not found.");
     res.writeHead(200, { "content-type": MIME[extname(file)] ?? "application/octet-stream", "cache-control": "no-cache" });
     res.end(readFileSync(file));
   }

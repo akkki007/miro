@@ -81,7 +81,7 @@ const DEPENDENCY_FILES = new Set([
 const isTestFile = (path: string): boolean => /(?:^|\/)(?:test|tests|__tests__)\/|\.(?:test|spec)\.[cm]?[jt]sx?$/.test(path);
 
 const SKIP_OR_ONLY =
-  /\b(?:test|it|describe)\s*\.\s*(?:skip|only|todo|skipIf|runIf)\b|\b(?:xit|xtest|xdescribe|fit|fdescribe)\s*\(/;
+  /(?:\b(?:test|it|describe)\s*\.\s*(?:skip|only|todo|skipIf|runIf)\b)|(?:\b(?:xit|xtest|xdescribe|fit|fdescribe)\s*\()/;
 
 const TEST_DEF = /\b(?:test|it)(?:\.(?:concurrent|sequential))?\s*\(/g;
 const EXPECT_CALL = /\bexpect\s*\(/g;

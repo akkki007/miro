@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { agent, runAgent, type ModelProvider } from "@future-agi/omega-core";
+import { GIT } from "../tools/binaries.ts";
 import type { Logger } from "../tools/log.ts";
 import type { SpendTracker } from "./budget.ts";
 import type { Diagnosis } from "./detective.ts";
@@ -53,7 +54,7 @@ export function branchNameFor(testId: string, attempt: number): string {
 
 /** Captures the unstaged unified diff for `repoDir` relative to git HEAD. */
 export function gitDiffInDir(repoDir: string): string {
-  return execFileSync("git", ["diff", "--relative", "--", "."], {
+  return execFileSync(GIT, ["diff", "--relative", "--", "."], {
     cwd: repoDir,
     encoding: "utf8",
     maxBuffer: 2 * 1024 * 1024,

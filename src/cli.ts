@@ -194,9 +194,9 @@ async function main(argv: string[]): Promise<number> {
     }
     case "report": {
       const runId = pickRun();
-      const morningReportPath = join(reportsDir, `${runId}.md`);
-      if (existsSync(morningReportPath)) {
-        console.log(readFileSync(morningReportPath, "utf8"));
+      const existingReport = existsSync(reportsDir) ? readdirSync(reportsDir).find((f) => f === `${runId}.md`) : undefined;
+      if (existingReport) {
+        console.log(readFileSync(join(reportsDir, existingReport), "utf8"));
         return 0;
       }
       const paths = runPaths(stateDir, runId);

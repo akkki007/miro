@@ -20,7 +20,7 @@ function h(tag, props = {}, ...kids) {
 async function api(path, method = "GET", body) {
   const res = await fetch(path, {
     method,
-    headers: body ? { "content-type": "application/json" } : { "content-type": "application/json" },
+    headers: { "content-type": "application/json" },
     body: body ? JSON.stringify(body) : method === "GET" ? undefined : "{}",
   });
   const data = await res.json().catch(() => ({}));
@@ -178,5 +178,5 @@ $("#add-form").addEventListener("submit", async (e) => {
   btn.disabled = false; btn.firstElementChild.textContent = "Add repository";
 });
 
-refresh();
-setInterval(() => { if (state.runs.some((r) => r.state === "running")) refresh(); }, 3000);
+void refresh();
+setInterval(() => { if (state.runs.some((r) => r.state === "running")) void refresh(); }, 3000);

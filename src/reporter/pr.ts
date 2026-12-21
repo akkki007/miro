@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import { execFileSync } from "node:child_process";
+import { GH } from "../tools/binaries.ts";
 import type { Diagnosis } from "../agents/detective.ts";
 import type { GateDecision } from "../gatekeeper/gate.ts";
 import { readJson, writeJsonAtomic } from "../runner/runState.ts";
@@ -35,7 +36,7 @@ export interface PrRecord {
 export type GhRunner = (args: string[], cwd: string) => string;
 
 const defaultGh: GhRunner = (args, cwd) =>
-  execFileSync("gh", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  execFileSync(GH, args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 
 const pct = (rate: number) => `${(rate * 100).toFixed(rate < 0.1 ? 1 : 0)}%`;
 

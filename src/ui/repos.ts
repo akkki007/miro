@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readdirSync, statSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { readJson, writeJsonAtomic } from "../runner/runState.ts";
+import { GIT } from "../tools/binaries.ts";
 
 const execFileAsync = promisify(execFile);
 
@@ -102,7 +103,7 @@ export class RepoRegistry {
       if (!existsSync(dir)) {
         mkdirSync(this.cloneDir, { recursive: true });
         try {
-          await execFileAsync("git", ["clone", "--depth", "1", "--", input, dir], {
+          await execFileAsync(GIT, ["clone", "--depth", "1", "--", input, dir], {
             timeout: 120_000,
             env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
           });

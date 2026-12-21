@@ -43,6 +43,8 @@ import {
   setLatestRun,
   writeJsonAtomic,
 } from "../runner/runState.ts";
+import { GIT } from "../tools/binaries.ts";
+import type { FlakinessStat } from "../tools/flakiness.ts";
 import { createLogger } from "../tools/log.ts";
 import { verifyFix } from "../verifier/verify.ts";
 
@@ -132,6 +134,16 @@ export function isAuthError(err: unknown): boolean {
 
 const AUTH_HELP = "The model provider rejected the API key. Fix OPENAI_API_KEY / OPENROUTER_API_KEY in .env, then run `nightshift resume` to continue.";
 
+function outcomeBase(flakyTest: FlakinessStat, failingSeeds: number[]) {
+  return {
+    testId: flakyTest.id,
+    failureRateBefore: flakyTest.failureRate,
+    failuresBefore: flakyTest.failures,
+    runsBefore: flakyTest.runs,
+    failingSeeds,
+  };
+}
+
 const slug = (s: string) =>
   s
     .toLowerCase()
@@ -162,10 +174,10 @@ function prepareIsolatedWorkspace(sourceRepoDir: string, targetDir: string): str
   });
   // Initialize a standalone baseline git repo so `git diff` captures only the Fixer's edits
   // even when `targetDir` lives inside the gitignored `.nightshift/` directory.
-  execFileSync("git", ["init", "-q"], { cwd: targetDir, stdio: "ignore" });
-  execFileSync("git", ["add", "-A"], { cwd: targetDir, stdio: "ignore" });
+  execFileSync(GIT, ["init", "-q"], { cwd: targetDir, stdio: "ignore" });
+  execFileSync(GIT, ["add", "-A"], { cwd: targetDir, stdio: "ignore" });
   execFileSync(
-    "git",
+    GIT,
     ["-c", "user.name=nightshift", "-c", "user.email=nightshift@local", "commit", "-q", "-m", "baseline"],
     { cwd: targetDir, stdio: "ignore" },
   );
@@ -255,11 +267,7 @@ async function executePipeline(
 
         if (now().getTime() >= deadlineMs) {
           const timedOut: TestFixOutcome = {
-            testId: flakyTest.id,
-            failureRateBefore: flakyTest.failureRate,
-            failuresBefore: flakyTest.failures,
-            runsBefore: flakyTest.runs,
-            failingSeeds,
+            ...outcomeBase(flakyTest, failingSeeds),
             status: "unresolved",
             attempts: [],
             finalReason: "Max runtime limit reached before starting remediation.",
@@ -293,11 +301,7 @@ async function executePipeline(
           if (isAuthError(err)) throw new Error(AUTH_HELP);
           const msg = err instanceof Error ? err.message : String(err);
           const failedDiag: TestFixOutcome = {
-            testId: flakyTest.id,
-            failureRateBefore: flakyTest.failureRate,
-            failuresBefore: flakyTest.failures,
-            runsBefore: flakyTest.runs,
-            failingSeeds,
+            ...outcomeBase(flakyTest, failingSeeds),
             status: "unresolved",
             attempts: [],
             finalReason: err instanceof BudgetExceededError ? msg : `Diagnosis failed: ${msg}`,
@@ -327,11 +331,7 @@ async function executePipeline(
         for (let attempt = 1; attempt <= meta.config.maxFixAttempts; attempt++) {
           if (now().getTime() >= deadlineMs) {
             testOutcome = {
-              testId: flakyTest.id,
-              failureRateBefore: flakyTest.failureRate,
-              failuresBefore: flakyTest.failures,
-              runsBefore: flakyTest.runs,
-              failingSeeds,
+              ...outcomeBase(flakyTest, failingSeeds),
               status: "unresolved",
               diagnosis,
               attempts,
@@ -452,11 +452,7 @@ async function executePipeline(
 
             attempts.push({ attempt, branchName, status: "passed", diff: proposal.diff, gate, verification });
             testOutcome = {
-              testId: flakyTest.id,
-              failureRateBefore: flakyTest.failureRate,
-              failuresBefore: flakyTest.failures,
-              runsBefore: flakyTest.runs,
-              failingSeeds,
+              ...outcomeBase(flakyTest, failingSeeds),
               status: "fixed",
               sonarIssues,
               diagnosis,
@@ -471,11 +467,7 @@ async function executePipeline(
             attempts.push({ attempt, branchName, status: "error", error: msg });
             if (err instanceof BudgetExceededError) {
               testOutcome = {
-                testId: flakyTest.id,
-                failureRateBefore: flakyTest.failureRate,
-                failuresBefore: flakyTest.failures,
-                runsBefore: flakyTest.runs,
-                failingSeeds,
+                ...outcomeBase(flakyTest, failingSeeds),
                 status: "unresolved",
                 diagnosis,
                 attempts,
@@ -492,11 +484,7 @@ async function executePipeline(
         if (!testOutcome) {
           const allGateRejected = attempts.length > 0 && attempts.every((a) => a.status === "rejected_by_gate");
           testOutcome = {
-            testId: flakyTest.id,
-            failureRateBefore: flakyTest.failureRate,
-            failuresBefore: flakyTest.failures,
-            runsBefore: flakyTest.runs,
-            failingSeeds,
+            ...outcomeBase(flakyTest, failingSeeds),
             status: allGateRejected ? "rejected" : "unresolved",
             retryable: attempts.length > 0 && attempts.every((a) => a.status === "error"),
             sonarIssues,
