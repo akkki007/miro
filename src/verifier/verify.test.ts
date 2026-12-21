@@ -227,3 +227,54 @@ describe("verifyFix", () => {
     expect(summary.failingSeedsTested).toEqual([12345]);
   }, 30_000);
 });
+
+describe("verifyFix with several targets (one fix for a fingerprint group)", () => {
+  const run = (dir: string, verifyId: string, statusFor: (id: string, seed: number) => TestResult["status"] | null) =>
+    verifyFix({
+      runId: "run-group",
+      verifyId,
+      targetTestId: "cart::book",
+      targetTestIds: ["cart::book", "cart::pen"],
+      repoDir: "demo-repo",
+      verifyRuns: 10,
+      batchSize: 5,
+      failingSeeds: [7],
+      knownFlakyTestIds: ["cart::book", "cart::pen", "jobs::slow"],
+      testTimeoutMs: 5_000,
+      stateDir: join(dir, "state"),
+      logDir: join(dir, "logs"),
+      runTestsFn: async (opts) => ({
+        results: ["cart::book", "cart::pen", "jobs::slow", "healthy::ok"].flatMap((id) => {
+          const status = statusFor(id, opts.shuffleSeed);
+          return status ? [mkResult(id, status)] : [];
+        }),
+        reportPath: join(opts.outputDir, "missing.json"),
+        exitCode: 0,
+      }),
+    });
+
+  test("passes only when every target passes every rerun; other known flaky tests are not regressions", async () => {
+    const summary = await run(tempDir("ns-vgroup-"), "g-ok", (id, seed) => (id === "jobs::slow" && seed === 7 ? "failed" : "passed"));
+    expect(summary.passed).toBe(true);
+    expect(summary.targetPasses).toBe(10);
+    expect(summary.targetTestIds).toEqual(["cart::book", "cart::pen"]);
+    expect(summary.reason).toContain("All 2 grouped tests passed 10/10");
+  });
+
+  test("fails when any one member fails, and names it", async () => {
+    const summary = await run(tempDir("ns-vgroup-"), "g-bad", (id, seed) => (id === "cart::pen" && seed === 7 ? "failed" : "passed"));
+    expect(summary.passed).toBe(false);
+    expect(summary.targetFailures).toBe(1);
+    expect(summary.reason).toBe("Grouped fix: cart::pen still failed in 1 of 1 verification rerun(s).");
+  });
+
+  test("fails when a member never ran (deleted or skipped), and still catches a healthy test regressing", async () => {
+    const missing = await run(tempDir("ns-vgroup-"), "g-missing", (id) => (id === "cart::pen" ? null : "passed"));
+    expect(missing.passed).toBe(false);
+    expect(missing.targetPasses).toBe(0);
+
+    const regressed = await run(tempDir("ns-vgroup-"), "g-regress", (id, seed) => (id === "healthy::ok" && seed === 7 ? "failed" : "passed"));
+    expect(regressed.passed).toBe(false);
+    expect(regressed.regressions).toEqual(["healthy::ok"]);
+  });
+});

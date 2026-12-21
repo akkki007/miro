@@ -137,6 +137,8 @@ h2 { margin: 0; font-size: 20px; line-height: 26px; font-weight: 400; letter-spa
 .bar { height: 8px; border-radius: 99px; background: #eeeef0; margin-top: 12px; overflow: hidden; box-shadow: inset 0 0 0 1px rgb(0 0 0 / .03); }
 .bar > i { display: block; height: 100%; border-radius: 99px; background: linear-gradient(180deg, #5393f8, #3b82f6); box-shadow: inset 0 -2px 0 #2a5cb3; transition: width .5s ease; }
 .bar-note { margin: 7px 0 0; font-size: 11px; color: #727274; }
+.rate { width: 56px; height: 4px; margin-top: 5px; border-radius: 99px; background: #eeeef0; overflow: hidden; }
+.rate > i { display: block; height: 100%; border-radius: 99px; background: var(--blue); }
 .stats { display: grid; grid-template-columns: 1fr 1px 1fr; margin-top: 14px; border-radius: 12px; background: #fafafa; box-shadow: inset 0 0 0 1px rgb(0 0 0 / .04); }
 .stats > div { padding: 12px 16px; }
 .stats hr { border: 0; background: #ececec; margin: 12px 0; }
@@ -150,6 +152,19 @@ td.id { overflow-wrap: anywhere; color: #2a2a2c; }
 .tag { display: inline-block; font-size: 10.5px; font-weight: 500; padding: 2px 8px; border-radius: 99px; background: #eef1f6; color: #3b3a3f; }
 .tag.fixed { background: #e3f5ec; color: #146c43; }
 .tag.rejected, .tag.unresolved { background: #fdeceb; color: #b3261e; }
+.tag.back { background: #fff4d6; color: #8a5a00; }
+.tag.healthy { background: #e3f5ec; color: #146c43; }
+.tag.flaky { background: #fff4d6; color: #8a5a00; }
+.tag.regressed { background: #fdeceb; color: #b3261e; }
+.handoffs { margin-top: 14px; }
+.groups { margin-top: 14px; }
+.group { padding: 8px 0; border-top: 1px solid var(--line); font-size: 12px; }
+.group ul { margin: 6px 0 0; padding-left: 18px; }
+.group li { overflow-wrap: anywhere; }
+.lane { padding: 8px 0; border-top: 1px solid var(--line); font-size: 12px; }
+.lane .id { overflow-wrap: anywhere; color: #2a2a2c; }
+.flow { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 5px; }
+.flow i { font-style: normal; font-size: 11px; color: var(--ink-3); }
 pre.report { margin: 14px 0 0; max-height: 360px; overflow: auto; padding: 14px 16px; border-radius: 12px; background: #0b1020; color: #dbe4ff; font: 11.5px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; }
 
 /* Services */

@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, rmSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import {
   AgentWorkflowRunner,
   OmegaRuntime,
@@ -17,7 +17,7 @@ import {
   type AgentWorkflowStreamEvent,
   type ModelProvider,
 } from "@future-agi/omega-core";
-import { BudgetExceededError, SpendTracker } from "../agents/budget.ts";
+import { BudgetExceededError, DEFAULT_PRICES, SpendTracker, type TokenPrices } from "../agents/budget.ts";
 import { diagnoseFlakyTest, type Diagnosis } from "../agents/detective.ts";
 import { branchNameFor, proposeFix } from "../agents/fixer.ts";
 import { proposeFixWithTirion } from "../agents/tirionFixer.ts";
@@ -43,9 +43,13 @@ import {
   setLatestRun,
   writeJsonAtomic,
 } from "../runner/runState.ts";
-import { GIT } from "../tools/binaries.ts";
+import { GIT, findTirion } from "../tools/binaries.ts";
 import type { FlakinessStat } from "../tools/flakiness.ts";
+import { groupFlaky, type FlakyGroup } from "../tools/fingerprint.ts";
+import { createHandoffLogger, createHandoffTrail, readHandoffs } from "../tools/handoff.ts";
+import { estimateImpact } from "../tools/impact.ts";
 import { createLogger } from "../tools/log.ts";
+import { type AlertConfig, runAlertSummary, sendAlertOnce } from "../reporter/webhook.ts";
 import { verifyFix } from "../verifier/verify.ts";
 
 export interface NightShiftPipelineMeta {
@@ -56,6 +60,8 @@ export interface NightShiftPipelineMeta {
   publishPrs: boolean;
   publishIssue: boolean;
   resumes: number;
+  /** When each resume started (older runs lack it). */
+  resumedAt?: string[];
 }
 
 interface SavedPipelineCheckpoint {
@@ -70,7 +76,10 @@ export interface NightShiftEnv {
   reportsDir: string;
   detectiveProvider?: ModelProvider;
   fixerProvider?: ModelProvider;
-  /** Fixer backend: "tirion" hands edits to Tirion headless; "omega" uses the Omega Fixer agent (default). */
+  /**
+   * Fixer backend: "tirion" hands edits to Tirion headless; "omega" uses the Omega Fixer agent.
+   * Default: NIGHTSHIFT_FIXER, else Tirion when its CLI is installed, else Omega.
+   */
   fixerBackend?: "omega" | "tirion";
   tirionExecFn?: (bin: string, args: string[], cwd: string, timeoutMs: number) => Promise<string>;
   reviewerProvider?: ModelProvider;
@@ -83,8 +92,39 @@ export interface NightShiftEnv {
   maxRuntimeMs?: number;
   /** Skip the final Omega approval pause (useful in automated tests; default false). */
   skipApprovalPause?: boolean;
+  /**
+   * Tests a long shift already handled in an earlier cycle (fix waiting for review, or a dead end).
+   * Triage leaves them out, so no cycle repeats that work; the report lists them.
+   */
+  alreadyHandled?: HandledTest[];
+  /** Fixes an earlier cycle verified that no longer hold (from the shift's regression watch). */
+  regressions?: RegressionNote[];
+  /** Spend file shared across runs (a shift's cycles), instead of one per run. */
+  budgetPath?: string;
+  /** Record this run as the latest for `resume` without an id (default true; a shift records itself). */
+  setLatest?: boolean;
+  /** Token prices for the spend cap (the CLI reads them from NIGHTSHIFT_PRICE_*_PER_M). Default: gpt-5-nano rates. */
+  prices?: TokenPrices;
+  /** Webhook alert settings (the CLI reads them from NIGHTSHIFT_WEBHOOK_URL). No URL: no alert. */
+  alert?: AlertConfig;
+  /** Post this run's alert (default true; a shift's cycles leave it to the shift's own alert). */
+  notify?: boolean;
   force?: boolean;
   now?: () => Date;
+}
+
+export interface HandledTest {
+  testId: string;
+  /** "fixed": a verified fix is waiting for review. Otherwise the last outcome. */
+  status: "fixed" | "rejected" | "unresolved";
+  runId: string;
+}
+
+export interface RegressionNote {
+  testId: string;
+  /** The run whose verified fix no longer holds. */
+  fixedIn: string;
+  reason: string;
 }
 
 export interface NightShiftResult {
@@ -100,14 +140,26 @@ export interface NightShiftResult {
 
 /**
  * The complete Night Shift Omega workflow:
- *   detect → remediate (Detective + Fixer + Gatekeeper + Verifier + PR) → morning_report → human_approval → output
+ *   detect → triage (fingerprint groups) → remediate (Detective + Fixer + Gatekeeper + Verifier + PR, once per group)
+ *   → morning_report → human_approval → output
+ *
+ * Agent roles, each handing its artifact to the next (logged as `agent.handoff` events):
+ *   Runner     detection reruns            → summary.json
+ *   Triage     groups tests by failure fingerprint, orders groups → groups.json
+ *   Detective  read-only root-cause agent  → diagnoses/<n>.json
+ *   Fixer      Tirion or the Omega agent   → a diff in an isolated workspace
+ *   Gatekeeper anti-cheat rules, reviewer, SonarQube → approved diff, or rejection back to the Fixer
+ *   Verifier   shuffled reruns             → verified fix, or failure back to the Fixer
+ *   Reporter   PR + outcomes/<n>.json + Morning Report
  */
 export function nightshiftWorkflow(requireApproval = true): AgentWorkflow {
   const steps = [
     inputStep(),
     toolStep("detect", "run_detect", { arguments: { runId: "{{input.runId}}" } }),
+    toolStep("triage", "run_triage", { arguments: { runId: "{{input.runId}}" } }),
     toolStep("remediate", "run_remediation", { arguments: { runId: "{{input.runId}}" } }),
     toolStep("morning_report", "write_morning_report", { arguments: { runId: "{{input.runId}}" } }),
+    toolStep("alert", "send_alert", { arguments: { runId: "{{input.runId}}" } }),
     ...(requireApproval
       ? [
           approvalStep("human_approval", {
@@ -132,7 +184,37 @@ export function isAuthError(err: unknown): boolean {
   return /\b(401|403)\b|incorrect api key|invalid api key|invalid_api_key/i.test(msg);
 }
 
+export interface FixerChoice {
+  backend: "omega" | "tirion";
+  reason: string;
+  /** Resolved Tirion executable when backend is "tirion". */
+  tirionBin?: string;
+}
+
+/** Picks the Fixer: an explicit choice, else NIGHTSHIFT_FIXER, else Tirion when installed, else the Omega agent. */
+export function resolveFixerBackend(explicit?: "omega" | "tirion", procEnv: NodeJS.ProcessEnv = process.env): FixerChoice {
+  const tirionBin = findTirion(procEnv);
+  const withBin = (backend: FixerChoice["backend"], reason: string): FixerChoice =>
+    backend === "tirion" ? { backend, reason, tirionBin: tirionBin ?? "tirion" } : { backend, reason };
+  if (explicit) return withBin(explicit, "chosen with --fixer");
+  const fromEnv = procEnv.NIGHTSHIFT_FIXER;
+  if (fromEnv === "tirion" || fromEnv === "omega") return withBin(fromEnv, "set by NIGHTSHIFT_FIXER");
+  if (tirionBin) return withBin("tirion", "Tirion CLI found");
+  return withBin("omega", "Tirion CLI not installed, using the Omega model agent");
+}
+
 const AUTH_HELP = "The model provider rejected the API key. Fix OPENAI_API_KEY / OPENROUTER_API_KEY in .env, then run `nightshift resume` to continue.";
+
+/** Masks anything that looks like a credential (API keys, bearer tokens) before text reaches a log. */
+export function redactSecrets(text: string): string {
+  return text.replaceAll(/\b[spr]k-[\w-]{4,}/g, (m) => `${m.slice(0, 3)}…`).replaceAll(/Bearer\s+\S+/gi, "Bearer …");
+}
+
+/** The provider's own reason for a failure, on one line, with credentials masked. */
+export function providerReason(err: unknown): string {
+  const msg = err instanceof Error ? err.message : String(err);
+  return redactSecrets(msg).replaceAll(/\s+/g, " ").trim().slice(0, 400);
+}
 
 function outcomeBase(flakyTest: FlakinessStat, failingSeeds: number[]) {
   return {
@@ -151,7 +233,73 @@ const slug = (s: string) =>
     .replace(/^-+|-+$/g, "")
     .slice(0, 40) || "test";
 
-function pipelinePaths(stateDir: string, runId: string) {
+const testFileOf = (testId: string) => testId.split("::")[0] ?? "";
+/** Per-test state files are named by the test's position in summary.flaky, as before grouping existed. */
+const indexName = (index: number, testId: string) => `${String(index + 1).padStart(3, "0")}-${slug(testId)}`;
+
+/** Hand-offs for a shared group are logged under its group id; a lone test's under its test id. */
+const subjectOf = (g: FlakyGroup) => (g.members.length > 1 ? { groupId: g.groupId, testId: g.lead } : { testId: g.lead });
+
+/** The parts of an outcome one grouped fix shares across all its members. */
+type SharedOutcome = Omit<TestFixOutcome, "testId" | "failureRateBefore" | "failuresBefore" | "runsBefore" | "failingSeeds" | "group">;
+
+const sharedOf = (o: TestFixOutcome): SharedOutcome => ({
+  status: o.status,
+  attempts: o.attempts,
+  finalReason: o.finalReason,
+  ...(o.diagnosis ? { diagnosis: o.diagnosis } : {}),
+  ...(o.pr ? { pr: o.pr } : {}),
+  ...(o.retryable === undefined ? {} : { retryable: o.retryable }),
+  ...(o.sonarIssues ? { sonarIssues: o.sonarIssues } : {}),
+});
+
+function memberOutcome(stat: FlakinessStat, failingSeeds: number[], shared: SharedOutcome, group: FlakyGroup): TestFixOutcome {
+  return {
+    ...outcomeBase(stat, failingSeeds),
+    ...shared,
+    ...(group.members.length > 1 ? { group: { groupId: group.groupId, lead: group.lead, members: group.members } } : {}),
+  };
+}
+
+export interface TriagedGroup extends FlakyGroup {
+  openSonarIssues: number;
+  maxFailureRate: number;
+}
+
+export interface TriageResult {
+  createdAt: string;
+  /** Why the groups are in this order (also logged). */
+  order: string;
+  groups: TriagedGroup[];
+}
+
+/**
+ * Triage: groups flaky tests by failure fingerprint, then orders the groups so code SonarQube already
+ * flags is fixed first, then by worst failure rate.
+ */
+export async function triageFlaky(
+  flaky: FlakinessStat[],
+  sonar?: SonarGateOptions,
+  now: () => Date = () => new Date(),
+): Promise<TriageResult> {
+  const rate = new Map(flaky.map((f) => [f.id, f.failureRate]));
+  const groups: TriagedGroup[] = await Promise.all(
+    groupFlaky(flaky).map(async (g) => ({
+      ...g,
+      openSonarIssues: (await fetchSonarIssues([...new Set(g.members.map(testFileOf))], sonar)).length,
+      maxFailureRate: Math.max(...g.members.map((id) => rate.get(id) ?? 0)),
+    })),
+  );
+  groups.sort((a, b) => b.openSonarIssues - a.openSonarIssues || b.maxFailureRate - a.maxFailureRate);
+  const withIssues = groups.filter((g) => g.openSonarIssues > 0).length;
+  const order =
+    withIssues > 0
+      ? `${withIssues} group(s) have open SonarQube issues in their test files and go first; the rest by failure rate.`
+      : "No open SonarQube issues in these test files (or no SONAR_TOKEN): ordered by failure rate.";
+  return { createdAt: now().toISOString(), order, groups };
+}
+
+export function pipelinePaths(stateDir: string, runId: string) {
   const base = runPaths(stateDir, runId);
   return {
     ...base,
@@ -162,10 +310,24 @@ function pipelinePaths(stateDir: string, runId: string) {
     outcomesDir: join(base.dir, "outcomes"),
     workspacesDir: join(base.dir, "workspaces"),
     prsRegistry: join(base.dir, "prs.json"),
+    groups: join(base.dir, "groups.json"),
   };
 }
 
-function prepareIsolatedWorkspace(sourceRepoDir: string, targetDir: string): string {
+/** A run's detection summary and the outcome of every test it remediated. */
+export function loadRunOutcomes(stateDir: string, runId: string): { summary: DetectionSummary | null; outcomes: TestFixOutcome[] } {
+  const paths = pipelinePaths(stateDir, runId);
+  if (!existsSync(paths.summary)) return { summary: null, outcomes: [] };
+  const summary = readJson<DetectionSummary>(paths.summary);
+  const outcomes = summary.flaky
+    .map((f, i) => join(paths.outcomesDir, `${indexName(i, f.id)}.json`))
+    .filter((file) => existsSync(file))
+    .map((file) => readJson<TestFixOutcome>(file));
+  return { summary, outcomes };
+}
+
+/** Copies the repo (without node_modules) into `targetDir` with a fresh baseline commit, so a diff shows only new edits. */
+export function prepareIsolatedWorkspace(sourceRepoDir: string, targetDir: string): string {
   rmSync(targetDir, { recursive: true, force: true });
   mkdirSync(targetDir, { recursive: true });
   cpSync(resolve(sourceRepoDir), targetDir, {
@@ -194,12 +356,16 @@ async function executePipeline(
   const logPath = join(env.logDir, `${meta.runId}.jsonl`);
   const log = createLogger(logPath, now);
   const reportPath = join(env.reportsDir, `${meta.runId}.md`);
+  const outcomeFileFor = (index: number, testId: string) => join(paths.outcomesDir, `${indexName(index, testId)}.json`);
   const budget = new SpendTracker({
-    path: paths.budget,
+    path: env.budgetPath ?? paths.budget,
     runId: meta.runId,
     budgetUsd: meta.config.budgetUsd,
     log,
+    ...(env.prices ? { prices: env.prices } : {}),
   });
+  const prices = env.prices ?? DEFAULT_PRICES;
+  log.append({ type: "budget.pricing", runId: meta.runId, inputPerM: prices.inputPerM, outputPerM: prices.outputPerM, source: prices.source });
 
   const runDetect = tool({
     name: "run_detect",
@@ -234,275 +400,359 @@ async function executePipeline(
     },
   });
 
+  const handoffs = createHandoffLogger(log, meta.runId);
+
+  const runTriage = tool({
+    name: "run_triage",
+    description: "Group flaky tests by failure fingerprint and order the groups: open SonarQube issues first, then failure rate.",
+    inputSchema: { runId: "string" },
+    annotations: { idempotent: true },
+    execute: async ({ runId }: { runId: string }) => {
+      if (runId !== meta.runId) throw new Error(`Run id mismatch: ${runId}`);
+      const reused = existsSync(paths.groups);
+      const handledIds = new Set((env.alreadyHandled ?? []).map((h) => h.testId));
+      const flakyNow = readJson<DetectionSummary>(paths.summary).flaky;
+      const triage = reused
+        ? readJson<TriageResult>(paths.groups)
+        : await triageFlaky(flakyNow.filter((f) => !handledIds.has(f.id)), env.sonar, now);
+      const skipped = flakyNow.filter((f) => handledIds.has(f.id)).map((f) => f.id);
+      if (!reused && skipped.length > 0) {
+        log.append({ type: "triage.skipped", runId: meta.runId, reason: "handled in an earlier cycle of this shift", testIds: skipped });
+      }
+      for (const g of triage.groups) {
+        createHandoffTrail(handoffs, subjectOf(g)).pass(
+          "triage",
+          `summary.json: ${g.members.length} test(s), worst failure rate ${(g.maxFailureRate * 100).toFixed(1)}%`,
+          { once: true },
+        );
+      }
+      if (!reused) {
+        writeJsonAtomic(paths.groups, triage);
+        log.append({
+          type: "triage.done",
+          runId: meta.runId,
+          groups: triage.groups.length,
+          testsInSharedGroups: triage.groups.filter((g) => g.members.length > 1).reduce((n, g) => n + g.members.length, 0),
+          order: triage.order,
+          ranking: triage.groups.map((g) => ({
+            groupId: g.groupId,
+            lead: g.lead,
+            members: g.members.length,
+            openSonarIssues: g.openSonarIssues,
+            maxFailureRate: g.maxFailureRate,
+          })),
+        });
+      }
+      return { groupsPath: paths.groups, groups: triage.groups.length, reused };
+    },
+  });
+
+  interface Member {
+    stat: FlakinessStat;
+    failingSeeds: number[];
+    outcomeFile: string;
+    diagFile: string;
+  }
+
+  interface RemediationContext {
+    knownFlakyIds: string[];
+    fixer: FixerChoice;
+    detectiveProvider: ModelProvider;
+    fixerProvider?: ModelProvider;
+    reviewerProvider?: ModelProvider;
+    deadlineMs: number;
+  }
+
+  /** A rejected key stops the run. The log keeps the provider's own reason (credentials masked). */
+  const authRejected = (err: unknown, testId: string): Error => {
+    const reason = providerReason(err);
+    log.append({ type: "model.auth_rejected", runId: meta.runId, testId, reason });
+    return new Error(`${AUTH_HELP} Provider said: ${reason}`);
+  };
+
+  /**
+   * Diagnoses, fixes, gates and verifies one fingerprint group as a unit: one Detective call on the
+   * lead, one fix, one multi-target verification. Writes one outcome file per member.
+   */
+  const remediateGroup = async (group: TriagedGroup, members: Member[], ctx: RemediationContext): Promise<void> => {
+    const lead = members[0]!;
+    const existing = existsSync(lead.outcomeFile) ? readJson<TestFixOutcome>(lead.outcomeFile) : null;
+    if (existing && !existing.retryable) {
+      // Finished before a crash: at most some member files are missing. Rebuild them from the lead; no agent runs again.
+      for (const m of members.slice(1)) {
+        if (!existsSync(m.outcomeFile)) writeJsonAtomic(m.outcomeFile, memberOutcome(m.stat, m.failingSeeds, sharedOf(existing), group));
+      }
+      return;
+    }
+
+    const ids = members.map((m) => m.stat.id);
+    const relatedIds = ids.slice(1);
+    const groupSeeds = [...new Set(members.flatMap((m) => m.failingSeeds))];
+    const testFiles = [...new Set(ids.map(testFileOf).filter(Boolean))];
+    const outcomeName = `outcomes/${basename(lead.outcomeFile)}${members.length > 1 ? ` (+${members.length - 1} more)` : ""}`;
+    const trail = createHandoffTrail(handoffs, subjectOf(group), "triage");
+    const finish = (shared: SharedOutcome) => {
+      for (const m of members) writeJsonAtomic(m.outcomeFile, memberOutcome(m.stat, m.failingSeeds, shared, group));
+      if (trail.stage !== "reporter") trail.pass("reporter", `${outcomeName} (${shared.status})`);
+    };
+
+    if (now().getTime() >= ctx.deadlineMs) {
+      finish({ status: "unresolved", attempts: [], finalReason: "Max runtime limit reached before starting remediation." });
+      return;
+    }
+
+    trail.pass(
+      "detective",
+      members.length > 1
+        ? `${members.length} tests with one failure fingerprint, ${groupSeeds.length} failing seed(s)`
+        : `${groupSeeds.length} failing seed(s) and the sample failure`,
+      { once: true },
+    );
+
+    // Step 1: Detective (persisted so resume never re-spends tokens)
+    let diagnosis: Diagnosis;
+    try {
+      if (existsSync(lead.diagFile)) {
+        diagnosis = readJson<Diagnosis>(lead.diagFile);
+      } else {
+        const detectiveIssues = await fetchSonarIssues(testFiles, env.sonar);
+        diagnosis = await diagnoseFlakyTest({
+          runId: meta.runId,
+          repoDir: meta.config.repoDir,
+          flakyTest: lead.stat,
+          failingSeeds: lead.failingSeeds,
+          relatedFailures: members.slice(1).map((m) => m.stat),
+          sonarContext: formatSonarIssues(detectiveIssues),
+          provider: ctx.detectiveProvider,
+          budget,
+          log,
+        });
+        writeJsonAtomic(lead.diagFile, diagnosis);
+      }
+    } catch (err) {
+      if (isAuthError(err)) throw authRejected(err, lead.stat.id);
+      const msg = err instanceof Error ? err.message : String(err);
+      finish({
+        status: "unresolved",
+        attempts: [],
+        finalReason: err instanceof BudgetExceededError ? msg : `Diagnosis failed: ${msg}`,
+        // Provider/auth/network failures are transient: a resume must retry them.
+        retryable: !(err instanceof BudgetExceededError),
+      });
+      return;
+    }
+    trail.pass("fixer", `diagnoses/${basename(lead.diagFile)} (${diagnosis.category})`, { once: true });
+
+    // The one fix may touch every member's test file plus the diagnosed files.
+    const allowedFiles = [...new Set([...testFiles, ...diagnosis.filesToEdit].filter(Boolean))];
+    const sonarIssues = await fetchSonarIssues(allowedFiles, env.sonar);
+    const sonarContext = formatSonarIssues(sonarIssues);
+    if (sonarIssues.length > 0) {
+      log.append({ type: "sonar.issues", runId: meta.runId, testId: lead.stat.id, count: sonarIssues.length });
+    }
+
+    // Step 2: Bounded Fix → Gate → Verify loop
+    const attempts: AttemptOutcome[] = [];
+    const previousRejectionReasons: string[] = [];
+    let result: SharedOutcome | null = null;
+
+    for (let attempt = 1; attempt <= meta.config.maxFixAttempts; attempt++) {
+      if (now().getTime() >= ctx.deadlineMs) {
+        result = { status: "unresolved", diagnosis, attempts, finalReason: "Max runtime limit reached during fix attempts." };
+        break;
+      }
+
+      const branchName = branchNameFor(lead.stat.id, attempt);
+      const workspaceDir = prepareIsolatedWorkspace(meta.config.repoDir, join(paths.workspacesDir, `${slug(lead.stat.id)}-a${attempt}`));
+
+      try {
+        const proposal =
+          ctx.fixer.backend === "tirion"
+            ? await proposeFixWithTirion({
+                runId: meta.runId,
+                repoDir: workspaceDir,
+                diagnosis,
+                attempt,
+                allowedFiles: testFiles,
+                relatedTestIds: relatedIds,
+                previousRejectionReasons,
+                log,
+                sonarContext,
+                getDiffFn: env.getDiffFn,
+                execFn: env.tirionExecFn,
+                tirionBin: ctx.fixer.tirionBin,
+              })
+            : await proposeFix({
+                runId: meta.runId,
+                repoDir: workspaceDir,
+                diagnosis,
+                attempt,
+                allowedFiles: testFiles,
+                relatedTestIds: relatedIds,
+                previousRejectionReasons,
+                provider: ctx.fixerProvider!,
+                budget,
+                log,
+                sonarContext,
+                getDiffFn: env.getDiffFn,
+              });
+        trail.pass("gatekeeper", `diff of ${proposal.filesEdited.join(", ") || "no files"}`, { attempt });
+
+        // Gatekeeper runs first (fast anti-cheat + optional semantic intent review + SonarQube check)
+        const gate = await evaluateGate({
+          runId: meta.runId,
+          testId: lead.stat.id,
+          attempt,
+          diff: proposal.diff,
+          diagnosis,
+          diffRules: { maxChangedLines: 40, allowedFiles },
+          reviewerProvider: ctx.reviewerProvider,
+          budget,
+          sonar: env.sonar,
+          log,
+        });
+
+        if (!gate.passed) {
+          const rules = gate.violations.map((v) => v.rule).join(", ");
+          trail.pass("fixer", `rejected: ${rules || gate.reasons[0] || "gate failed"}`, { attempt });
+          attempts.push({ attempt, branchName, status: "rejected_by_gate", diff: proposal.diff, gate });
+          previousRejectionReasons.push(...gate.reasons);
+          continue;
+        }
+        trail.pass("verifier", `approved diff (SonarQube: ${gate.sonar.status})`, { attempt });
+
+        // Verifier runs verifyRuns shuffled reruns (checkpointed on Omega); every member must pass every rerun.
+        const verification = await verifyFix({
+          runId: meta.runId,
+          verifyId: `${slug(lead.stat.id)}-a${attempt}`,
+          targetTestId: lead.stat.id,
+          targetTestIds: ids,
+          repoDir: workspaceDir,
+          verifyRuns: meta.config.verifyRuns,
+          batchSize: meta.config.batchSize,
+          failingSeeds: groupSeeds,
+          knownFlakyTestIds: ctx.knownFlakyIds,
+          testTimeoutMs: meta.config.testTimeoutMs,
+          stateDir: env.stateDir,
+          logDir: env.logDir,
+          runTestsFn: env.runTestsFn,
+          now,
+        });
+
+        if (!verification.passed) {
+          trail.pass("fixer", `failed verification: ${verification.targetPasses}/${verification.expectedRuns}`, { attempt });
+          attempts.push({ attempt, branchName, status: "failed_verification", diff: proposal.diff, gate, verification });
+          previousRejectionReasons.push(verification.reason);
+          continue;
+        }
+        trail.pass("reporter", `verified ${verification.targetPasses}/${verification.expectedRuns}: ${outcomeName}`, { attempt });
+
+        // Both Gatekeeper and Verifier passed → open idempotent PR
+        const pr = openIdempotentPr({
+          evidence: {
+            runId: meta.runId,
+            testId: lead.stat.id,
+            branchName,
+            failureRateBefore: lead.stat.failureRate,
+            failuresBefore: lead.stat.failures,
+            runsBefore: lead.stat.runs,
+            failingSeeds: groupSeeds,
+            diagnosis,
+            verification,
+            gate,
+            fixSummary: proposal.summary,
+            ...(relatedIds.length > 0 ? { relatedTestIds: relatedIds } : {}),
+          },
+          repoDir: workspaceDir,
+          registryPath: paths.prsRegistry,
+          dryRun: !meta.publishPrs,
+          ghFn: env.ghFn,
+          log,
+          now,
+        });
+
+        attempts.push({ attempt, branchName, status: "passed", diff: proposal.diff, gate, verification });
+        result = {
+          status: "fixed",
+          sonarIssues,
+          diagnosis,
+          attempts,
+          pr,
+          finalReason:
+            `Verified ${verification.targetPasses}/${verification.expectedRuns} and passed Gatekeeper.` +
+            (members.length > 1 ? ` One fix resolved ${members.length} tests.` : ""),
+        };
+        break;
+      } catch (err) {
+        if (isAuthError(err)) throw authRejected(err, lead.stat.id);
+        const msg = err instanceof Error ? err.message : String(err);
+        attempts.push({ attempt, branchName, status: "error", error: msg });
+        if (err instanceof BudgetExceededError) {
+          result = { status: "unresolved", diagnosis, attempts, finalReason: msg };
+          break;
+        }
+        previousRejectionReasons.push(msg);
+        // An error mid-attempt sends the work back to the Fixer for the next attempt.
+        if (trail.stage !== "fixer") trail.pass("fixer", `error: ${msg.slice(0, 160)}`, { attempt });
+      } finally {
+        rmSync(workspaceDir, { recursive: true, force: true });
+      }
+    }
+
+    if (!result) {
+      const allGateRejected = attempts.length > 0 && attempts.every((a) => a.status === "rejected_by_gate");
+      result = {
+        status: allGateRejected ? "rejected" : "unresolved",
+        retryable: attempts.length > 0 && attempts.every((a) => a.status === "error"),
+        sonarIssues,
+        diagnosis,
+        attempts,
+        finalReason: previousRejectionReasons.at(-1) ?? `Exhausted ${meta.config.maxFixAttempts} fix attempt(s).`,
+      };
+    }
+    finish(result);
+  };
+
   const runRemediation = tool({
     name: "run_remediation",
-    description: "Diagnose, fix, gate-check, verify, and open idempotent PRs for each flaky test.",
+    description: "Diagnose, fix, gate-check, verify, and open idempotent PRs for each fingerprint group of flaky tests.",
     inputSchema: { runId: "string" },
     annotations: { idempotent: true },
     execute: async ({ runId }: { runId: string }) => {
       if (runId !== meta.runId) throw new Error(`Run id mismatch: ${runId}`);
       const summary = readJson<DetectionSummary>(paths.summary);
+      const triage = readJson<TriageResult>(paths.groups);
       const detectiveProvider = env.detectiveProvider ?? createEnvModelProvider("reviewer");
-      const fixerBackend = env.fixerBackend ?? (process.env.NIGHTSHIFT_FIXER === "tirion" ? "tirion" : "omega");
-      const fixerProvider = fixerBackend === "omega" ? (env.fixerProvider ?? createEnvModelProvider("fixer")) : undefined;
-      const reviewerProvider = env.reviewerProvider ?? (env.detectiveProvider ? undefined : detectiveProvider);
-      const deadlineMs = new Date(meta.startedAt).getTime() + meta.maxRuntimeMs;
+      const fixer = resolveFixerBackend(env.fixerBackend);
+      log.append({ type: "fixer.backend", runId: meta.runId, backend: fixer.backend, reason: fixer.reason });
+      const ctx: RemediationContext = {
+        knownFlakyIds: summary.flaky.map((f) => f.id),
+        fixer,
+        detectiveProvider,
+        fixerProvider: fixer.backend === "omega" ? (env.fixerProvider ?? createEnvModelProvider("fixer")) : undefined,
+        reviewerProvider: env.reviewerProvider ?? (env.detectiveProvider ? undefined : detectiveProvider),
+        deadlineMs: new Date(meta.startedAt).getTime() + meta.maxRuntimeMs,
+      };
+      const indexOf = new Map(summary.flaky.map((f, i) => [f.id, i]));
 
-      let fixed = 0;
-      let rejected = 0;
-      let unresolved = 0;
-
-      for (let i = 0; i < summary.flaky.length; i++) {
-        const flakyTest = summary.flaky[i];
-        const outcomeFile = join(paths.outcomesDir, `${String(i + 1).padStart(3, "0")}-${slug(flakyTest.id)}.json`);
-        const existing = existsSync(outcomeFile) ? readJson<TestFixOutcome>(outcomeFile) : null;
-        if (existing && !existing.retryable) {
-          if (existing.status === "fixed") fixed += 1;
-          else if (existing.status === "rejected") rejected += 1;
-          else unresolved += 1;
-          continue;
-        }
-
-        const failingSeeds = summary.failingSeeds[flakyTest.id] ?? [];
-
-        if (now().getTime() >= deadlineMs) {
-          const timedOut: TestFixOutcome = {
-            ...outcomeBase(flakyTest, failingSeeds),
-            status: "unresolved",
-            attempts: [],
-            finalReason: "Max runtime limit reached before starting remediation.",
-          };
-          writeJsonAtomic(outcomeFile, timedOut);
-          unresolved += 1;
-          continue;
-        }
-
-        // Step 1: Detective (persisted so resume never re-spends tokens)
-        const diagFile = join(paths.diagnosesDir, `${String(i + 1).padStart(3, "0")}-${slug(flakyTest.id)}.json`);
-        let diagnosis: Diagnosis;
-        const detectiveIssues = await fetchSonarIssues([flakyTest.id.split("::")[0] ?? ""], env.sonar);
-        try {
-          if (existsSync(diagFile)) {
-            diagnosis = readJson<Diagnosis>(diagFile);
-          } else {
-            diagnosis = await diagnoseFlakyTest({
-              runId: meta.runId,
-              repoDir: meta.config.repoDir,
-              flakyTest,
-              failingSeeds,
-              sonarContext: formatSonarIssues(detectiveIssues),
-              provider: detectiveProvider,
-              budget,
-              log,
-            });
-            writeJsonAtomic(diagFile, diagnosis);
-          }
-        } catch (err) {
-          if (isAuthError(err)) throw new Error(AUTH_HELP);
-          const msg = err instanceof Error ? err.message : String(err);
-          const failedDiag: TestFixOutcome = {
-            ...outcomeBase(flakyTest, failingSeeds),
-            status: "unresolved",
-            attempts: [],
-            finalReason: err instanceof BudgetExceededError ? msg : `Diagnosis failed: ${msg}`,
-            // Provider/auth/network failures are transient: a resume must retry them.
-            retryable: !(err instanceof BudgetExceededError),
-          };
-          writeJsonAtomic(outcomeFile, failedDiag);
-          unresolved += 1;
-          continue;
-        }
-
-        // SonarQube issues for every file the Fixer may touch (test file + diagnosed files).
-        const sonarIssues = await fetchSonarIssues(
-          [flakyTest.id.split("::")[0] ?? "", ...diagnosis.filesToEdit],
-          env.sonar,
-        );
-        const sonarContext = formatSonarIssues(sonarIssues);
-        if (sonarIssues.length > 0) {
-          log.append({ type: "sonar.issues", runId: meta.runId, testId: flakyTest.id, count: sonarIssues.length });
-        }
-
-        // Step 2: Bounded Fix → Gate → Verify loop
-        const attempts: AttemptOutcome[] = [];
-        const previousRejectionReasons: string[] = [];
-        let testOutcome: TestFixOutcome | null = null;
-
-        for (let attempt = 1; attempt <= meta.config.maxFixAttempts; attempt++) {
-          if (now().getTime() >= deadlineMs) {
-            testOutcome = {
-              ...outcomeBase(flakyTest, failingSeeds),
-              status: "unresolved",
-              diagnosis,
-              attempts,
-              finalReason: "Max runtime limit reached during fix attempts.",
-            };
-            break;
-          }
-
-          const branchName = branchNameFor(flakyTest.id, attempt);
-          const workspaceDir = prepareIsolatedWorkspace(
-            meta.config.repoDir,
-            join(paths.workspacesDir, `${slug(flakyTest.id)}-a${attempt}`),
-          );
-
-          try {
-            const proposal =
-              fixerBackend === "tirion"
-                ? await proposeFixWithTirion({
-                    runId: meta.runId,
-                    repoDir: workspaceDir,
-                    diagnosis,
-                    attempt,
-                    previousRejectionReasons,
-                    log,
-                    sonarContext,
-                    getDiffFn: env.getDiffFn,
-                    execFn: env.tirionExecFn,
-                  })
-                : await proposeFix({
-                    runId: meta.runId,
-                    repoDir: workspaceDir,
-                    diagnosis,
-                    attempt,
-                    previousRejectionReasons,
-                    provider: fixerProvider!,
-                    budget,
-                    log,
-                    sonarContext,
-                    getDiffFn: env.getDiffFn,
-                  });
-
-            // Gatekeeper runs first (fast anti-cheat + optional semantic intent review + SonarQube check)
-            const testFile = flakyTest.id.split("::")[0] ?? "";
-            const gate = await evaluateGate({
-              runId: meta.runId,
-              testId: flakyTest.id,
-              attempt,
-              diff: proposal.diff,
-              diagnosis,
-              diffRules: {
-                maxChangedLines: 40,
-                allowedFiles: [...new Set([testFile, ...diagnosis.filesToEdit].filter(Boolean))],
-              },
-              reviewerProvider,
-              budget,
-              sonar: env.sonar,
-              log,
-            });
-
-            if (!gate.passed) {
-              attempts.push({ attempt, branchName, status: "rejected_by_gate", diff: proposal.diff, gate });
-              previousRejectionReasons.push(...gate.reasons);
-              continue;
-            }
-
-            // Verifier runs verifyRuns shuffled reruns (checkpointed on Omega)
-            const verification = await verifyFix({
-              runId: meta.runId,
-              verifyId: `${slug(flakyTest.id)}-a${attempt}`,
-              targetTestId: flakyTest.id,
-              repoDir: workspaceDir,
-              verifyRuns: meta.config.verifyRuns,
-              batchSize: meta.config.batchSize,
-              failingSeeds,
-              knownFlakyTestIds: summary.flaky.map((f) => f.id),
-              testTimeoutMs: meta.config.testTimeoutMs,
-              stateDir: env.stateDir,
-              logDir: env.logDir,
-              runTestsFn: env.runTestsFn,
-              now,
-            });
-
-            if (!verification.passed) {
-              attempts.push({
-                attempt,
-                branchName,
-                status: "failed_verification",
-                diff: proposal.diff,
-                gate,
-                verification,
-              });
-              previousRejectionReasons.push(verification.reason);
-              continue;
-            }
-
-            // Both Gatekeeper and Verifier passed → open idempotent PR
-            const pr = openIdempotentPr({
-              evidence: {
-                runId: meta.runId,
-                testId: flakyTest.id,
-                branchName,
-                failureRateBefore: flakyTest.failureRate,
-                failuresBefore: flakyTest.failures,
-                runsBefore: flakyTest.runs,
-                failingSeeds,
-                diagnosis,
-                verification,
-                gate,
-                fixSummary: proposal.summary,
-              },
-              repoDir: workspaceDir,
-              registryPath: paths.prsRegistry,
-              dryRun: !meta.publishPrs,
-              ghFn: env.ghFn,
-              log,
-              now,
-            });
-
-            attempts.push({ attempt, branchName, status: "passed", diff: proposal.diff, gate, verification });
-            testOutcome = {
-              ...outcomeBase(flakyTest, failingSeeds),
-              status: "fixed",
-              sonarIssues,
-              diagnosis,
-              attempts,
-              pr,
-              finalReason: `Verified ${verification.targetPasses}/${verification.expectedRuns} and passed Gatekeeper.`,
-            };
-            break;
-          } catch (err) {
-            if (isAuthError(err)) throw new Error(AUTH_HELP);
-            const msg = err instanceof Error ? err.message : String(err);
-            attempts.push({ attempt, branchName, status: "error", error: msg });
-            if (err instanceof BudgetExceededError) {
-              testOutcome = {
-                ...outcomeBase(flakyTest, failingSeeds),
-                status: "unresolved",
-                diagnosis,
-                attempts,
-                finalReason: msg,
-              };
-              break;
-            }
-            previousRejectionReasons.push(msg);
-          } finally {
-            rmSync(workspaceDir, { recursive: true, force: true });
-          }
-        }
-
-        if (!testOutcome) {
-          const allGateRejected = attempts.length > 0 && attempts.every((a) => a.status === "rejected_by_gate");
-          testOutcome = {
-            ...outcomeBase(flakyTest, failingSeeds),
-            status: allGateRejected ? "rejected" : "unresolved",
-            retryable: attempts.length > 0 && attempts.every((a) => a.status === "error"),
-            sonarIssues,
-            diagnosis,
-            attempts,
-            finalReason:
-              previousRejectionReasons[previousRejectionReasons.length - 1] ??
-              `Exhausted ${meta.config.maxFixAttempts} fix attempt(s).`,
-          };
-        }
-
-        writeJsonAtomic(outcomeFile, testOutcome);
-        if (testOutcome.status === "fixed") fixed += 1;
-        else if (testOutcome.status === "rejected") rejected += 1;
-        else unresolved += 1;
+      const counts = { fixed: 0, rejected: 0, unresolved: 0 };
+      for (const group of triage.groups) {
+        const members: Member[] = group.members.flatMap((id) => {
+          const i = indexOf.get(id);
+          if (i === undefined) return [];
+          return [{
+            stat: summary.flaky[i]!,
+            failingSeeds: summary.failingSeeds[id] ?? [],
+            outcomeFile: outcomeFileFor(i, id),
+            diagFile: join(paths.diagnosesDir, `${indexName(i, id)}.json`),
+          }];
+        });
+        if (members.length === 0) continue;
+        await remediateGroup(group, members, ctx);
+        for (const m of members) counts[readJson<TestFixOutcome>(m.outcomeFile).status] += 1;
       }
 
-      return { fixed, rejected, unresolved, outcomesDir: paths.outcomesDir };
+      return { ...counts, groups: triage.groups.length, outcomesDir: paths.outcomesDir };
     },
   });
 
@@ -513,22 +763,20 @@ async function executePipeline(
     annotations: { idempotent: true },
     execute: ({ runId }: { runId: string }) => {
       if (runId !== meta.runId) throw new Error(`Run id mismatch: ${runId}`);
-      const detection = readJson<DetectionSummary>(paths.summary);
-      const outcomes: TestFixOutcome[] = detection.flaky.map((f, i) => {
-        const file = join(paths.outcomesDir, `${String(i + 1).padStart(3, "0")}-${slug(f.id)}.json`);
-        return readJson<TestFixOutcome>(file);
-      });
-
-      const reportInput: MorningReportInput = {
+      const reportInput = buildReportInput();
+      const { outcomes } = reportInput;
+      const impact = reportInput.impact!;
+      log.append({
+        type: "impact.estimate",
         runId: meta.runId,
-        startedAt: meta.startedAt,
-        finishedAt: now().toISOString(),
-        detection,
-        outcomes,
-        budget: budget.snapshot(),
-        resumesSurvived: meta.resumes,
-        awaitingApproval: !env.skipApprovalPause,
-      };
+        estimate: true,
+        ciRunsPerMonth: impact.ciRunsPerMonth,
+        suiteMs: impact.suiteMs,
+        pRedBefore: impact.before.pRed,
+        pRedAfter: impact.after.pRed,
+        redBuildsSavedPerMonth: impact.saved.redBuildsPerMonth,
+        ciHoursSavedPerMonth: impact.saved.ciHoursPerMonth,
+      });
       const published = writeMorningReport({
         input: reportInput,
         reportPath,
@@ -547,10 +795,72 @@ async function executePipeline(
     },
   });
 
+  // Reporter → alert: one Slack-compatible post per run, recorded in alert.json before it is sent.
+  const sendAlertTool = tool({
+    name: "send_alert",
+    description: "Post a short summary of the Morning Report to the configured webhook, at most once per run.",
+    inputSchema: { runId: "string" },
+    annotations: { idempotent: true },
+    execute: async ({ runId }: { runId: string }) => {
+      if (runId !== meta.runId) throw new Error(`Run id mismatch: ${runId}`);
+      if (env.notify === false || !env.alert?.webhookUrl) return { state: "skipped" };
+      const htmlPath = reportPath.replace(/\.md$/, ".html");
+      const link = env.alert.reportLink?.(meta.runId, htmlPath) ?? htmlPath;
+      const result = await sendAlertOnce({
+        statePath: join(paths.dir, "alert.json"),
+        config: env.alert,
+        summary: () => runAlertSummary(buildReportInput(), link),
+        log,
+        runId: meta.runId,
+        now,
+      });
+      return { state: result.state };
+    },
+  });
+
+  function buildReportInput(): MorningReportInput {
+    const detection = readJson<DetectionSummary>(paths.summary);
+    // Tests handled in an earlier shift cycle have no outcome in this run.
+    const outcomes: TestFixOutcome[] = detection.flaky
+      .map((f, i) => outcomeFileFor(i, f.id))
+      .filter((file) => existsSync(file))
+      .map((file) => readJson<TestFixOutcome>(file));
+    const flakyIds = new Set(detection.flaky.map((f) => f.id));
+    const alreadyHandled = (env.alreadyHandled ?? []).filter((h) => flakyIds.has(h.testId));
+
+    const reportInput: MorningReportInput = {
+      runId: meta.runId,
+      startedAt: meta.startedAt,
+      finishedAt: now().toISOString(),
+      detection,
+      outcomes,
+      budget: budget.snapshot(),
+      resumesSurvived: meta.resumes,
+      ...(meta.resumedAt?.length ? { resumedAt: meta.resumedAt } : {}),
+      awaitingApproval: !env.skipApprovalPause,
+      handoffs: readHandoffs(logPath),
+      impact: estimateImpact({
+        flaky: detection.flaky,
+        suiteMs: detection.suiteMs,
+        ciRunsPerMonth: meta.config.ciRunsPerMonth,
+        // A fix from an earlier cycle (waiting for review) counts too.
+        fixedIds: [
+          ...outcomes.filter((o) => o.status === "fixed").map((o) => o.testId),
+          ...alreadyHandled.filter((h) => h.status === "fixed").map((h) => h.testId),
+        ],
+      }),
+      ...(alreadyHandled.length > 0 ? { alreadyHandled } : {}),
+      ...(env.regressions?.length ? { regressions: env.regressions } : {}),
+    };
+    return reportInput;
+  }
+
   const tools = new ToolRegistry();
   tools.register(runDetect);
+  tools.register(runTriage);
   tools.register(runRemediation);
   tools.register(writeReportTool);
+  tools.register(sendAlertTool);
 
   const onEvent = (event: AgentWorkflowStreamEvent) => {
     if (event.kind !== "workflow.checkpointed" || !event.checkpoint) return;
@@ -582,7 +892,7 @@ async function executePipeline(
   const hasRetryable =
     existsSync(paths.summary) &&
     readJson<DetectionSummary>(paths.summary).flaky.some((f, i) => {
-      const file = join(paths.outcomesDir, `${String(i + 1).padStart(3, "0")}-${slug(f.id)}.json`);
+      const file = outcomeFileFor(i, f.id);
       return existsSync(file) && readJson<TestFixOutcome>(file).retryable === true;
     });
 
@@ -606,7 +916,7 @@ async function executePipeline(
   const detection = existsSync(paths.summary) ? readJson<DetectionSummary>(paths.summary) : null;
   const outcomes: TestFixOutcome[] = detection
     ? detection.flaky
-        .map((f, i) => join(paths.outcomesDir, `${String(i + 1).padStart(3, "0")}-${slug(f.id)}.json`))
+        .map((f, i) => outcomeFileFor(i, f.id))
         .filter((file) => existsSync(file))
         .map((file) => readJson<TestFixOutcome>(file))
     : [];
@@ -652,7 +962,7 @@ export async function startNightShift(
       resumes: 0,
     };
     writeJsonAtomic(paths.pipelineMeta, meta);
-    setLatestRun(env.stateDir, runId);
+    if (env.setLatest !== false) setLatestRun(env.stateDir, runId);
     return await executePipeline(meta, env, false);
   } finally {
     release();
@@ -669,6 +979,7 @@ export async function resumeNightShift(runId: string, env: NightShiftEnv): Promi
   try {
     const meta = readJson<NightShiftPipelineMeta>(paths.pipelineMeta);
     meta.resumes += 1;
+    meta.resumedAt = [...(meta.resumedAt ?? []), (env.now ?? (() => new Date()))().toISOString()];
     writeJsonAtomic(paths.pipelineMeta, meta);
     return await executePipeline(meta, env, true);
   } finally {

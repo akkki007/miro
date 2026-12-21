@@ -36,6 +36,17 @@ export interface DiagnoseOptions {
   maxParseAttempts?: number;
   /** Pre-formatted open SonarQube issues for the files involved (see formatSonarIssues). */
   sonarContext?: string;
+  /** Other flaky tests with the same failure fingerprint: diagnosed together, as one root cause. */
+  relatedFailures?: FlakinessStat[];
+}
+
+/** Prompt block listing the other members of a fingerprint group. Empty when there are none. */
+export function formatRelatedFailures(related: FlakinessStat[] = []): string {
+  if (related.length === 0) return "";
+  return [
+    `These ${related.length} other flaky test(s) fail with the same fingerprint and very likely share this root cause. Find the one cause behind all of them, and list every file that needs a change for all of them to pass:`,
+    ...related.map((r) => `- ${r.id} (${r.failures}/${r.runs} failed): ${(r.sampleFailure ?? "<no message>").split("\n")[0]}`),
+  ].join("\n");
 }
 
 const DETECTIVE_INSTRUCTIONS = `You are the Night Shift Detective agent.
@@ -136,6 +147,7 @@ export async function diagnoseFlakyTest(opts: DiagnoseOptions): Promise<Diagnosi
     testId: opts.flakyTest.id,
     failureRate: opts.flakyTest.failureRate,
     failingSeeds: opts.failingSeeds,
+    ...(opts.relatedFailures?.length ? { relatedTestIds: opts.relatedFailures.map((r) => r.id) } : {}),
   });
 
   let lastError = "";
@@ -150,6 +162,8 @@ export async function diagnoseFlakyTest(opts: DiagnoseOptions): Promise<Diagnosi
       `Sample failure message:\n${opts.flakyTest.sampleFailure ?? "<none>"}`,
       `Use read_file on "${testFile}" and its imported source files, then return the JSON diagnosis.`,
     ];
+    const related = formatRelatedFailures(opts.relatedFailures);
+    if (related) promptLines.push(`\n${related}`);
     if (opts.sonarContext) promptLines.push(`\n${opts.sonarContext}`);
     if (lastError) {
       promptLines.push(`\nYour previous response failed validation:\n${lastError}\nReturn ONLY valid JSON matching the schema.`);

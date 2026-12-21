@@ -24,6 +24,8 @@ export interface VerificationMeta {
   verifyId: string;
   runId: string;
   targetTestId: string;
+  /** Every test this fix must make pass (a fingerprint group). Absent in older runs: just targetTestId. */
+  targetTestIds?: string[];
   repoDir: string;
   verifyRuns: number;
   batchSize: number;
@@ -59,6 +61,7 @@ export interface VerificationSummary {
   verifyId: string;
   runId: string;
   targetTestId: string;
+  targetTestIds?: string[];
   repoDir: string;
   passed: boolean;
   totalRuns: number;
@@ -142,6 +145,10 @@ export function buildVerifySeeds(verifyId: string, totalRuns: number, failingSee
   return seeds;
 }
 
+/** The tests a verification must keep green: a run counts as a pass only when all of them pass. */
+const targetsOf = (meta: Pick<VerificationMeta, "targetTestId" | "targetTestIds">): string[] =>
+  meta.targetTestIds?.length ? meta.targetTestIds : [meta.targetTestId];
+
 const batchNodeId = (batchIndex: number) => `vbatch-${String(batchIndex).padStart(5, "0")}`;
 
 export function verificationWorkflow(batchCount: number): AgentWorkflow {
@@ -213,7 +220,7 @@ function buildVerificationSummary(
 
   // Also capture seeds where the target test failed or was missing/skipped.
   const merged = mergeStats(executed.map((b) => b.stats));
-  const targetStat = merged.find((s) => s.id === meta.targetTestId);
+  const targets = targetsOf(meta);
   if (targetFailures > 0) {
     for (const b of executed) {
       if (b.targetFailures > 0) {
@@ -223,11 +230,14 @@ function buildVerificationSummary(
   }
 
   const regressions = [...regressionsSet].sort((a, b) => a.localeCompare(b));
-  const targetMissing = !targetStat || targetPasses < meta.verifyRuns;
+  const targetMissing = targets.some((id) => !merged.some((s) => s.id === id)) || targetPasses < meta.verifyRuns;
+  const failedTargets = targets.filter((id) => (merged.find((s) => s.id === id)?.failures ?? 0) > 0);
 
   let passed = false;
   let reason: string;
-  if (targetFailures > 0) {
+  if (targetFailures > 0 && targets.length > 1) {
+    reason = `Grouped fix: ${failedTargets.join(", ")} still failed in ${targetFailures} of ${totalRuns} verification rerun(s).`;
+  } else if (targetFailures > 0) {
     reason = `Target test failed ${targetFailures} time(s) in ${totalRuns} verification rerun(s).`;
   } else if (regressions.length > 0) {
     reason = `Other test(s) regressed during verification: ${regressions.join(", ")}.`;
@@ -235,13 +245,15 @@ function buildVerificationSummary(
     reason = `Target test passed ${targetPasses}/${meta.verifyRuns} expected runs (may have been skipped or deleted).`;
   } else {
     passed = true;
-    reason = `Passed ${targetPasses}/${meta.verifyRuns} shuffled reruns (including ${failingSeedsTested.length} recorded failing seed(s)) with 0 regressions.`;
+    const all = targets.length > 1 ? `All ${targets.length} grouped tests passed` : "Passed";
+    reason = `${all} ${targetPasses}/${meta.verifyRuns} shuffled reruns (including ${failingSeedsTested.length} recorded failing seed(s)) with 0 regressions.`;
   }
 
   return {
     verifyId: meta.verifyId,
     runId: meta.runId,
     targetTestId: meta.targetTestId,
+    ...(targets.length > 1 ? { targetTestIds: targets } : {}),
     repoDir: meta.repoDir,
     passed,
     totalRuns,
@@ -261,6 +273,8 @@ export interface VerifyFixOptions {
   runId: string;
   verifyId: string;
   targetTestId: string;
+  /** Verify one fix for several tests: every one must pass every rerun. Defaults to [targetTestId]. */
+  targetTestIds?: string[];
   repoDir: string;
   verifyRuns: number;
   batchSize: number;
@@ -307,6 +321,7 @@ export async function verifyFix(opts: VerifyFixOptions): Promise<VerificationSum
       verifyId: opts.verifyId,
       runId: opts.runId,
       targetTestId: opts.targetTestId,
+      ...(opts.targetTestIds && opts.targetTestIds.length > 1 ? { targetTestIds: [...new Set([opts.targetTestId, ...opts.targetTestIds])] } : {}),
       repoDir: opts.repoDir,
       verifyRuns: opts.verifyRuns,
       batchSize,
@@ -323,6 +338,7 @@ export async function verifyFix(opts: VerifyFixOptions): Promise<VerificationSum
       runId: meta.runId,
       verifyId: meta.verifyId,
       targetTestId: meta.targetTestId,
+      targetTestIds: targetsOf(meta),
       verifyRuns: meta.verifyRuns,
       batchCount: meta.batchCount,
       failingSeeds: meta.failingSeeds,
@@ -397,7 +413,8 @@ export async function verifyFix(opts: VerifyFixOptions): Promise<VerificationSum
         runs: seeds.length,
       });
 
-      const knownOtherFlaky = new Set((meta.knownFlakyTestIds ?? []).filter((id) => id !== meta.targetTestId));
+      const targets = new Set(targetsOf(meta));
+      const knownOtherFlaky = new Set((meta.knownFlakyTestIds ?? []).filter((id) => !targets.has(id)));
       const allResults: TestResult[][] = [];
       let targetPasses = 0;
       let targetFailures = 0;
@@ -416,14 +433,19 @@ export async function verifyFix(opts: VerifyFixOptions): Promise<VerificationSum
         rmSync(reportPath, { force: true });
         allResults.push(results);
 
+        // A run passes only when every target passed in it; any target failing fails the run.
+        let targetsPassed = 0;
+        let targetFailed = false;
         for (const r of results) {
-          if (r.id === meta.targetTestId) {
-            if (r.status === "passed") targetPasses += 1;
-            else if (r.status === "failed") targetFailures += 1;
+          if (targets.has(r.id)) {
+            if (r.status === "passed") targetsPassed += 1;
+            else if (r.status === "failed") targetFailed = true;
           } else if (r.status === "failed" && !knownOtherFlaky.has(r.id)) {
             otherFailures.push({ testId: r.id, seed, failureMessage: r.failureMessage });
           }
         }
+        if (targetFailed) targetFailures += 1;
+        else if (targetsPassed === targets.size) targetPasses += 1;
 
         if (meta.failFast && (targetFailures > 0 || otherFailures.length > 0)) {
           break;

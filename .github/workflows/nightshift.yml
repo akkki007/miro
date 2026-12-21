@@ -1,0 +1,85 @@
+name: Night Shift
+
+# A nightly hunt on demo-repo, also runnable by hand from the Actions tab.
+# It skips cleanly when no model key secret is set. Nothing is merged or pushed:
+# fixes stay on run state, and runs/ and reports/ are uploaded as artifacts.
+
+on:
+  workflow_dispatch:
+    inputs:
+      reruns:
+        description: Detection reruns
+        type: number
+        default: 30
+      verify_runs:
+        description: Verification reruns per fix
+        type: number
+        default: 50
+      budget_usd:
+        description: Spend cap for model calls, in USD
+        type: number
+        default: 2
+  schedule:
+    - cron: "30 20 * * *" # 02:00 IST
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightshift
+  cancel-in-progress: false
+
+jobs:
+  hunt:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+      OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+      NIGHTSHIFT_WEBHOOK_URL: ${{ secrets.NIGHTSHIFT_WEBHOOK_URL }}
+      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+      NIGHTSHIFT_FIXER: omega
+      RUN_ID: gh-${{ github.run_id }}-${{ github.run_attempt }}
+      RERUNS: ${{ inputs.reruns || 30 }}
+      VERIFY_RUNS: ${{ inputs.verify_runs || 50 }}
+      BUDGET_USD: ${{ inputs.budget_usd || 2 }}
+    steps:
+      - name: Check for a model key
+        id: key
+        run: |
+          if [ -n "$OPENAI_API_KEY" ] || [ -n "$OPENROUTER_API_KEY" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::No OPENAI_API_KEY or OPENROUTER_API_KEY secret is set, so the Night Shift hunt was skipped."
+          fi
+
+      - uses: actions/checkout@v7.0.1
+        if: steps.key.outputs.ready == 'true'
+
+      - uses: actions/setup-node@v7.2.0
+        if: steps.key.outputs.ready == 'true'
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install
+        if: steps.key.outputs.ready == 'true'
+        run: npm ci
+
+      - name: Hunt flaky tests on demo-repo
+        if: steps.key.outputs.ready == 'true'
+        run: >-
+          npm run nightshift -- hunt --repo demo-repo --run-id "$RUN_ID"
+          --reruns "$RERUNS" --batch-size 5 --verify-runs "$VERIFY_RUNS" --budget-usd "$BUDGET_USD"
+
+      - name: Upload run logs and reports
+        if: always() && steps.key.outputs.ready == 'true'
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: nightshift-${{ env.RUN_ID }}
+          path: |
+            runs/
+            reports/
+          if-no-files-found: ignore
+          retention-days: 30

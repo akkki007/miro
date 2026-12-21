@@ -1,7 +1,7 @@
 import { existsSync, writeFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
-import { runBatch, runsInBatch, seedFor, type BatchResult, type RunTestsFn } from "./batch.ts";
+import { medianSuiteMs, runBatch, runsInBatch, seedFor, type BatchResult, type RunTestsFn } from "./batch.ts";
 import { batchFile, readJson, runPaths } from "./runState.ts";
 import { fakeRunner, meta, tempDir } from "./testHelpers.ts";
 
@@ -36,6 +36,20 @@ describe("runBatch", () => {
     // "broken" fails in every run, so every run is a failed run with its seed.
     expect(result.failedRuns.map((f) => f.seed)).toEqual(result.seeds);
     expect(readJson<BatchResult>(batchFile(paths, 3))).toEqual(result);
+  });
+
+  test("records the wall time of every suite run and of the batch", async () => {
+    const paths = runPaths(tempDir(), "run-a");
+    let t = 0;
+    const now = () => new Date((t += 500)); // every clock read advances 0.5 s
+    const { result } = await runBatch({ meta: meta(), paths, batchIndex: 3, runTestsFn: fakeRunner().fn, now });
+    expect(result.runMs).toEqual([500, 500]);
+    expect(result.wallMs).toBeGreaterThan(0);
+  });
+
+  test("median suite time skips older batch files that have no timings", () => {
+    expect(medianSuiteMs([{ runMs: [900, 1_100] }, {}, { runMs: [1_000] }])).toBe(1_000);
+    expect(medianSuiteMs([{}, {}])).toBeNull();
   });
 
   test("returns a finished batch from its file without running tests again", async () => {

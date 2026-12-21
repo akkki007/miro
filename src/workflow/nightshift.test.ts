@@ -5,7 +5,8 @@ import { describe, expect, test } from "vitest";
 import { tempDir } from "../runner/testHelpers.ts";
 import type { RunTestsFn } from "../runner/batch.ts";
 import type { TestResult } from "../tools/runTests.ts";
-import { startNightShift } from "./nightshift.ts";
+import { readHandoffs } from "../tools/handoff.ts";
+import { resolveFixerBackend, startNightShift } from "./nightshift.ts";
 
 function mockProvider(id: string, handler: (req: ModelRequest, call: number) => ModelResponse): ModelProvider {
   let call = 0;
@@ -149,6 +150,7 @@ describe("End-to-end Night Shift Omega workflow", () => {
         reportsDir,
         detectiveProvider,
         fixerProvider,
+        fixerBackend: "omega",
         runTestsFn,
         getDiffFn,
         sonar: { token: "", requireSonar: false },
@@ -168,10 +170,33 @@ describe("End-to-end Night Shift Omega workflow", () => {
     expect(report).toContain("20/20 pass");
     expect(report).toContain("Yes"); // recovered on retry
 
+    // Agent hand-offs: one per stage, in order, with the Gatekeeper sending attempt 1 back to the Fixer.
+    const handoffs = readHandoffs(result.logPath);
+    expect(handoffs.map((h) => `${h.from}>${h.to}${h.attempt ? `#${h.attempt}` : ""}`)).toEqual([
+      "runner>triage",
+      "triage>detective",
+      "detective>fixer",
+      "fixer>gatekeeper#1",
+      "gatekeeper>fixer#1",
+      "fixer>gatekeeper#2",
+      "gatekeeper>verifier#2",
+      "verifier>reporter#2",
+    ]);
+    expect(handoffs.every((h) => h.testId === "test/flaky/jobs.test.ts::background job completes")).toBe(true);
+    expect(handoffs[2]?.artifact).toContain("diagnoses/001-");
+    expect(handoffs[4]?.artifact).toContain("no-raised-timeout");
+    const log = readFileSync(result.logPath, "utf8");
+    expect(log).toContain('"type":"fixer.backend","runId":"e2e-demo","backend":"omega"');
+    expect(log).toMatch(/"type":"fixer.start".*"backend":"omega"/);
+
+    const html = readFileSync(result.reportPath.replace(/\.md$/, ".html"), "utf8");
+    expect(html).toContain("8 hand-offs, 1 sent back for another try");
+    expect(report).toContain("runner → triage → detective → fixer → gatekeeper → ↩ fixer → gatekeeper → verifier → reporter");
+
     // Checkpoint stays compact (far below 1 MiB)
     const cpPath = join(stateDir, "runs", "e2e-demo", "pipeline-checkpoint.json");
     expect(statSync(cpPath).size).toBeLessThan(50_000);
-  });
+  }, 30_000);
 
   test("real-world integration on demo-repo: real git diff + real Gatekeeper + real Vitest verification", async () => {
     const dir = tempDir("ns-real-e2e-");
@@ -295,6 +320,7 @@ export class Job {
         reportsDir,
         detectiveProvider,
         fixerProvider,
+        fixerBackend: "omega",
         sonar: { token: "", requireSonar: false },
       },
       runId,
@@ -306,4 +332,27 @@ export class Job {
     // Real git diff MUST have triggered Gatekeeper no-raised-timeout on attempt 1!
     expect(report).toContain("no-raised-timeout");
   }, 60_000);
+});
+
+describe("Fixer backend choice", () => {
+  const withTirion = (dir: string) => {
+    writeFileSync(join(dir, "tirion"), "");
+    return { PATH: dir };
+  };
+
+  test("an explicit choice wins, then NIGHTSHIFT_FIXER, then Tirion when installed, else Omega", () => {
+    const dir = tempDir("ns-tirion-");
+    expect(resolveFixerBackend("omega", withTirion(dir))).toEqual({ backend: "omega", reason: "chosen with --fixer" });
+    expect(resolveFixerBackend(undefined, { ...withTirion(dir), NIGHTSHIFT_FIXER: "omega" }).backend).toBe("omega");
+    expect(resolveFixerBackend(undefined, withTirion(dir))).toEqual({
+      backend: "tirion",
+      reason: "Tirion CLI found",
+      tirionBin: join(dir, "tirion"),
+    });
+    expect(resolveFixerBackend(undefined, { PATH: "" })).toMatchObject({ backend: "omega" });
+    expect(resolveFixerBackend(undefined, { PATH: "", NIGHTSHIFT_TIRION_BIN: "/opt/tirion" })).toMatchObject({
+      backend: "tirion",
+      tirionBin: "/opt/tirion",
+    });
+  });
 });
