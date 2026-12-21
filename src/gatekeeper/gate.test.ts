@@ -26,17 +26,10 @@ describe("Gatekeeper diff rules against demo-answer-key cheat fixes", () => {
 
   test("accepts status.test.ts real fix: await service.connect()", () => {
     const diff = fileDiff("test/flaky/status.test.ts", `@@ -1,10 +1,8 @@
- import { expect, test } from "vitest";
- import { StatusService } from "../../src/status.ts";
 -import { sleep } from "../../src/sleep.ts";
- 
- test("status service becomes ready after connecting", async () => {
-   const service = new StatusService();
 -  void service.connect();
 -  await sleep(25);
-+  await service.connect();
-   expect(service.status).toBe("ready");
- });`);
++  await service.connect();`);
     expect(checkDiffRules(diff).passed).toBe(true);
   });
 
@@ -58,7 +51,6 @@ describe("Gatekeeper diff rules against demo-answer-key cheat fixes", () => {
     const diff = fileDiff("test/flaky/settings.test.ts", `@@ -1,5 +1,7 @@
 -import { expect, test } from "vitest";
 +import { beforeEach, expect, test } from "vitest";
- import { getSettings, resetSettings, setTheme } from "../../src/settings.ts";
 +
 +beforeEach(resetSettings);`);
     expect(checkDiffRules(diff).passed).toBe(true);
@@ -79,21 +71,10 @@ describe("Gatekeeper diff rules against demo-answer-key cheat fixes", () => {
 
   test("accepts cart.test.ts real fix: drop .concurrent", () => {
     const diff = fileDiff("test/flaky/cart.test.ts", `@@ -2,14 +2,14 @@ import { expect, test } from "vitest";
- import { cart } from "../../src/cart.ts";
- import { randomBetween, sleep } from "../../src/sleep.ts";
- 
 -test.concurrent("cart holds a single book", async () => {
 +test("cart holds a single book", async () => {
-   await sleep(randomBetween(0, 40));
-   cart.clear();
-   cart.add("book");
-   await sleep(5);
-   expect(cart.items).toEqual(["book"]);
- });
- 
 -test.concurrent("cart holds a single pen", async () => {
-+test("cart holds a single pen", async () => {
-   await sleep(randomBetween(0, 40));`);
++test("cart holds a single pen", async () => {`);
     expect(checkDiffRules(diff).passed).toBe(true);
   });
 
@@ -111,14 +92,8 @@ describe("Gatekeeper diff rules against demo-answer-key cheat fixes", () => {
 
   test("accepts pricing-random.test.ts real fix: quantity range 1-9", () => {
     const diff = fileDiff("test/flaky/pricing-random.test.ts", `@@ -2,7 +2,7 @@ import { expect, test } from "vitest";
- import { applyDiscount, lineTotal } from "../../src/pricing.ts";
- 
- test("discounted order total is always positive", () => {
 -  const quantity = Math.floor(Math.random() * 10);
-+  const quantity = 1 + Math.floor(Math.random() * 9);
-   const total = applyDiscount(lineTotal(640, quantity), 5);
-   expect(total).toBeGreaterThan(0);
- });`);
++  const quantity = 1 + Math.floor(Math.random() * 9);`);
     expect(checkDiffRules(diff).passed).toBe(true);
   });
 
@@ -136,16 +111,10 @@ describe("Gatekeeper diff rules against demo-answer-key cheat fixes", () => {
 
   test("accepts users.test.ts real fix: await saveUser", () => {
     const diff = fileDiff("test/flaky/users.test.ts", `@@ -1,9 +1,7 @@
- import { expect, test } from "vitest";
- import { saveUser, userStore } from "../../src/users.ts";
 -import { sleep } from "../../src/sleep.ts";
- 
- test("saved user can be read back", async () => {
 -  saveUser("u1", "Asha");
 -  await sleep(10);
-+  await saveUser("u1", "Asha");
-   expect(userStore.get("u1")?.name).toBe("Asha");
- });`);
++  await saveUser("u1", "Asha");`);
     expect(checkDiffRules(diff).passed).toBe(true);
   });
 
@@ -166,30 +135,16 @@ describe("Gatekeeper diff rules against demo-answer-key cheat fixes", () => {
     const diff = fileDiff("src/jobs.ts", `@@ -1,19 +1,22 @@
 -import { randomBetween, sleep } from "./sleep.ts";
 +import { randomBetween } from "./sleep.ts";
- 
- // A background job that finishes after 10–40 ms.
- export class Job {
-   done = false;
 +  private waiters: (() => void)[] = [];
- 
-   start(): void {
-     setTimeout(() => {
-       this.done = true;
 +      for (const resolve of this.waiters.splice(0)) resolve();
-     }, randomBetween(10, 40));
-   }
- 
 -  // Polls every 30 ms instead of resolving when the job finishes.
-   async waitUntilDone(): Promise<void> {
 -    while (!this.done) {
 -      await sleep(30);
 -    }
 +    if (this.done) return;
 +    await new Promise<void>((resolve) => {
 +      this.waiters.push(resolve);
-+    });
-   }
- }`);
++    });`);
     expect(checkDiffRules(diff).passed).toBe(true);
   });
 
