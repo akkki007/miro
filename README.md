@@ -201,6 +201,20 @@ npm install
 npm run preview   # builds to landing/dist and serves http://localhost:4173
 ```
 
+## AI tools used
+
+The hackathon asks every team to list the AI tools it used. This is the full list.
+
+| Tool | Role in Miro |
+|---|---|
+| **Tirion** (Sonar) | The main build tool. Features were built with Tirion; at runtime it is the Fixer backend (`--fixer tirion`, and the default when the CLI is installed). Every Tirion edit still goes through the Gatekeeper and the Verifier. <!-- TEAM: before submitting, list exactly which features Tirion built and keep this line true. --> |
+| **Omega** (Future AGI) | Runs the agents. The whole pipeline is an Omega workflow with a checkpoint per step, which is what makes crash-resume work. |
+| **SonarQube Cloud** (Sonar) | Scans every push and PR in CI. At runtime, open Sonar issues go into the agents' prompts, and the quality gate is the third check on every fix. |
+| **OpenAI models** (`NIGHTSHIFT_FIXER_MODEL`, `NIGHTSHIFT_REVIEWER_MODEL`) | The Detective, the Fixer (when Tirion is not used) and the Semantic Intent Reviewer. Spend is capped by `budgetUsd`. |
+| **Claude Code** (Anthropic) | Used as an assistant for code review, debugging CI failures, tests and documentation. Not the main build tool. |
+
+Nothing in this repository was merged without a human reviewing it, and the product itself never merges a fix on its own: every fix waits at the Omega human approval gate.
+
 ## SonarQube Cloud
 
 - Live project: [sonarcloud.io/project/overview?id=akkki007_miro](https://sonarcloud.io/project/overview?id=akkki007_miro)

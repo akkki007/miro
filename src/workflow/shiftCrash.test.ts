@@ -18,7 +18,14 @@ const readLog = (path: string): Record<string, unknown>[] =>
         .map((line) => JSON.parse(line) as Record<string, unknown>)
     : [];
 
-const cli = (args: string[]) => spawn(process.execPath, ["src/cli.ts", ...args], { cwd: root, stdio: "ignore" });
+// The fixture has no flaky tests, so no model is ever called. The pipeline still wants a key to start,
+// and CI has none, so give the child a placeholder (a real key in the environment still wins).
+const cli = (args: string[]) =>
+  spawn(process.execPath, ["src/cli.ts", ...args], {
+    cwd: root,
+    stdio: "ignore",
+    env: { ...process.env, OPENAI_API_KEY: process.env.OPENAI_API_KEY || "test-key-never-sent", NIGHTSHIFT_KEEP_AWAKE: "0" },
+  });
 
 const exited = (child: ReturnType<typeof cli>) =>
   new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((done) =>

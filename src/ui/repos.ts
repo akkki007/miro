@@ -48,7 +48,9 @@ export function inspectRepo(dir: string): { notes: string[]; testFiles: number }
   const notes: string[] = [];
   const pkgPath = join(dir, "package.json");
   if (!existsSync(pkgPath)) {
-    throw new Error("No package.json found. Night Shift supports Node projects tested with Vitest.");
+    throw new Error(
+      "No package.json found at the top of this repository. Night Shift currently supports Node.js projects whose tests run with Vitest (Python, Java and other stacks are not supported yet). Try the built-in demo-repo, or a Node project that has Vitest installed.",
+    );
   }
   const pkg = readJson<{ dependencies?: Record<string, string>; devDependencies?: Record<string, string> }>(pkgPath);
   const deps = { ...pkg.dependencies, ...pkg.devDependencies };
