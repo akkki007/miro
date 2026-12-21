@@ -144,6 +144,52 @@ describe("Miro app server", () => {
     expect(view.impact.saved.ciHoursPerMonth).toBeCloseTo((0.36 * 3_000 * 600) / 3.6e6);
   });
 
+  test("starts an overnight shift and shows its cycles, status strip and cycle reports", async () => {
+    const spawned: string[][] = [];
+    const { call, root } = await start(spawned);
+    const repo = (await call("/api/repos", "POST", { source: makeRepo() })).json;
+    expect((await call(`/api/repos/${repo.id}/runs`, "POST", { mode: "shift", hours: 99 })).status).toBe(400);
+    expect((await call(`/api/repos/${repo.id}/runs`, "POST", { mode: "shift", hours: 1, intervalMin: 0 })).status).toBe(400);
+    const run = (await call(`/api/repos/${repo.id}/runs`, "POST", { mode: "shift", reruns: 20, hours: 0.5, intervalMin: 10, fixer: "omega" })).json;
+    expect(run.mode).toBe("shift");
+    const args = spawned[0] ?? [];
+    expect(args[0]).toBe("shift");
+    expect(args.slice(args.indexOf("--hours"), args.indexOf("--hours") + 4)).toEqual(["--hours", "0.5", "--interval", "10m"]);
+    expect(args).toContain("--fixer");
+    expect(run.shift).toMatchObject({ cycleCount: 0, cycles: [], history: [] });
+
+    const shiftDir = join(root, ".nightshift", "runs", run.runId);
+    mkdirSync(join(shiftDir, "cycles"), { recursive: true });
+    writeFileSync(join(shiftDir, "shift.json"), JSON.stringify({ shiftId: run.runId, startedAt: "2026-12-21T00:00:00Z", endsAt: "2026-12-21T00:30:00Z", intervalMs: 600_000, cycleCount: 3, resumes: 1 }));
+    const cycle = { cycle: 1, runId: `${run.runId}-c1`, status: "done", scheduledAt: "2026-12-21T00:00:00Z", startedAt: "2026-12-21T00:00:01Z", finishedAt: "x", flaky: 2, fixed: 1, rejected: 0, unresolved: 1, skipped: 0, rechecked: 0, regressions: [] };
+    writeFileSync(join(shiftDir, "cycles", "cycle-00001.json"), JSON.stringify(cycle));
+    const c1Dir = join(root, ".nightshift", "runs", `${run.runId}-c1`);
+    mkdirSync(c1Dir, { recursive: true });
+    writeFileSync(join(c1Dir, "summary.json"), JSON.stringify({ runId: `${run.runId}-c1`, repoDir: "r", totalRuns: 20, batches: 1, testsSeen: 4, flaky: [{ id: "t::a", runs: 20, failures: 4, failureRate: 0.2, flaky: true }], alwaysFailing: [], failingSeeds: {}, finishedAt: "x" }));
+    mkdirSync(join(root, "runs"), { recursive: true });
+    const entry = (testId: string, state: string, runId: string) => ({ testId, state, since: "2026-12-21T00:05:00Z", lastSeen: "x", transitions: [{ at: "x", runId, from: "healthy", to: state }] });
+    writeFileSync(join(root, "runs", "history.json"), JSON.stringify({ version: 1, updatedAt: "x", appliedRuns: [], tests: {
+      "t::a": entry("t::a", "fixed", `${run.runId}-c1`),
+      "t::other": entry("t::other", "flaky", "another-run"),
+    } }));
+    mkdirSync(join(root, "reports"), { recursive: true });
+    writeFileSync(join(root, "reports", `${run.runId}-c1.html`), "<p>cycle one</p>");
+
+    const view = (await call(`/api/runs/${run.runId}`)).json;
+    expect(view.dataRunId).toBe(`${run.runId}-c1`);
+    expect(view.testsSeen).toBe(4);
+    expect(view.shift.cycleCount).toBe(3);
+    expect(view.shift.resumes).toBe(1);
+    expect(view.shift.cycles).toEqual([{ cycle: 1, runId: `${run.runId}-c1`, status: "done", startedAt: "2026-12-21T00:00:01Z", fixed: 1, regressions: 0, hasReport: true }]);
+    expect(view.shift.history).toEqual([{ testId: "t::a", state: "fixed", since: "2026-12-21T00:05:00Z" }]);
+
+    const page = await call(`/api/runs/${run.runId}/${run.runId}-c1.html`);
+    expect(page.status).toBe(200);
+    expect(page.text).toContain("cycle one");
+    expect((await call(`/api/runs/${run.runId}/${run.runId}-c2.html`)).status).toBe(404);
+    expect((await call(`/api/runs/${run.runId}/someone-else-c1.html`)).status).toBe(404);
+  });
+
   test("blocks foreign hosts, non-JSON writes and path traversal", async () => {
     const { call, rawStatus } = await start();
     expect(await rawStatus("/api/overview", "evil.example")).toBe(403);

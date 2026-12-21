@@ -53,9 +53,17 @@ export interface MorningReportInput {
   handoffs?: HandoffEvent[];
   /** Cost of flakiness before and after the verified fixes (an estimate). */
   impact?: ImpactEstimate;
+  /** Flaky tests a long shift handled in an earlier cycle, so this run left them alone. */
+  alreadyHandled?: { testId: string; status: "fixed" | "rejected" | "unresolved"; runId: string }[];
+  /** Verified fixes that no longer hold (a shift's regression watch). */
+  regressions?: { testId: string; fixedIn: string; reason: string }[];
 }
 
 const pctRuns = (p: number) => `${Math.round(p * 100)}%`;
+
+/** How a test an earlier shift cycle handled is described. */
+export const handledText = (status: "fixed" | "rejected" | "unresolved"): string =>
+  status === "fixed" ? "verified fix waiting for review" : `${status} earlier, not retried`;
 
 export interface ImpactFigure {
   value: string;
@@ -162,6 +170,7 @@ export function renderMorningReport(input: MorningReportInput): string {
     `| Duration | ${formatDuration(input.startedAt, input.finishedAt)} |`,
     `| Detection reruns | ${input.detection.totalRuns} (${input.detection.testsSeen} tests observed) |`,
     `| Flaky tests detected | ${input.detection.flaky.length} |`,
+    ...(input.alreadyHandled?.length ? [`| Handled in an earlier cycle (left alone) | ${input.alreadyHandled.length} |`] : []),
     `| Fixed & verified | **${fixed.length}** |`,
     `| Rejected by Gatekeeper | ${rejected.length} (${cheatRejections.length} cheat attempt(s) blocked total) |`,
     `| Unresolved | ${unresolved.length} |`,
@@ -241,6 +250,17 @@ export function renderMorningReport(input: MorningReportInput): string {
       lines.push(`- **Outcome:** ${o.finalReason}`);
       lines.push(``);
     }
+  }
+
+  if (input.regressions?.length) {
+    lines.push(`## Regressed Since Last Fix (${input.regressions.length})`, ``);
+    for (const r of input.regressions) lines.push(`- \`${r.testId}\` (fixed in \`${r.fixedIn}\`): ${r.reason}`);
+    lines.push(``);
+  }
+  if (input.alreadyHandled?.length) {
+    lines.push(`## Handled in an Earlier Cycle (${input.alreadyHandled.length})`, ``);
+    for (const h of input.alreadyHandled) lines.push(`- \`${h.testId}\`: ${handledText(h.status)} (\`${h.runId}\`)`);
+    lines.push(``);
   }
 
   const lanes = handoffLanes(input.handoffs ?? []);

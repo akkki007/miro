@@ -1,7 +1,7 @@
 import { handoffLanes, type HandoffLane } from "../tools/handoff.ts";
-import { groupHeadline, groupedRootCauses, impactFigures, type ImpactFigure, type MorningReportInput, type TestFixOutcome } from "./morningReport.ts";
+import { groupHeadline, groupedRootCauses, handledText, impactFigures, type ImpactFigure, type MorningReportInput, type TestFixOutcome } from "./morningReport.ts";
 
-const esc = (v: unknown): string =>
+export const esc = (v: unknown): string =>
   String(v).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c] as string);
 
 const pct = (r: number) => `${(r * 100).toFixed(r < 0.1 ? 1 : 0)}%`;
@@ -38,7 +38,7 @@ export function reviewCommand(o: TestFixOutcome): string | undefined {
   return branch ? `git diff main...${branch}` : undefined;
 }
 
-const CSS = `
+export const REPORT_CSS = `
 :root{--ink:#171717;--ink-2:#444446;--ink-3:#78787a;--line:#ebebeb;--surface:#f7f7f7;--g:56px}
 *{box-sizing:border-box}body{margin:0;background:#fff;color:var(--ink);font:14px/1.6 Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;-webkit-font-smoothing:antialiased}
 main{padding:56px 16px 96px}
@@ -94,10 +94,14 @@ export function renderMorningReportHtml(input: MorningReportInput): string {
     o.attempts.filter((a) => a.status === "rejected_by_gate" && a.gate).map((a) => ({ o, a, rules: a.gate!.violations.map((v) => v.rule) })),
   );
   const commands = fixed.map((o) => ({ o, cmd: reviewCommand(o) })).filter((x): x is { o: TestFixOutcome; cmd: string } => Boolean(x.cmd));
-  const total = detection.flaky.length;
+  const handled = input.alreadyHandled ?? [];
+  // Tests an earlier shift cycle handled are not this run's work.
+  const total = detection.flaky.length - handled.length;
 
   const headline =
-    total === 0
+    total === 0 && handled.length > 0
+      ? { n: "No new flaky tests", l: "this cycle; earlier ones are listed below" }
+      : total === 0
       ? { n: "No flaky tests", l: "found in this run" }
       : { n: `${fixed.length} of ${total}`, l: "flaky tests fixed and proven" };
 
@@ -140,6 +144,11 @@ export function renderMorningReportHtml(input: MorningReportInput): string {
 <p class="note">${esc(input.impact!.assumptions)}</p>`
     : "";
 
+  const regressionHtml = (input.regressions ?? [])
+    .map((r) => `<div class="fail"><h3>${esc(r.testId)} <span class="tag bad">regressed</span></h3><p>${esc(r.reason)} Fixed in ${esc(r.fixedIn)}.</p></div>`)
+    .join("");
+  const handledHtml = handled.map((h) => `<tr><td>${esc(h.testId)}</td><td>${esc(handledText(h.status))}</td><td>${esc(h.runId)}</td></tr>`).join("");
+
   const sonarCount = outcomes.reduce((n, o) => n + (o.sonarIssues?.length ?? 0), 0);
 
   return `<!doctype html>
@@ -147,12 +156,12 @@ export function renderMorningReportHtml(input: MorningReportInput): string {
 <title>Morning Report — ${esc(input.runId)}</title>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@600&family=Inter:opsz,wght@14..32,100..900&display=swap">
-<style>${CSS}</style></head>
+<style>${REPORT_CSS}</style></head>
 <body><main><article class="card">
 <div class="hero"><div class="bg"></div><div class="guides"></div>
 <div class="top"><span class="brand">miro</span><small>${esc(input.runId)}</small></div>
 <div class="hb"><h1>Good morning.<em>Here is what the night shift did.</em></h1>
-<p class="lede">${total} flaky test${total === 1 ? "" : "s"} found in <b>${esc(detection.repoDir)}</b> across ${detection.totalRuns} shuffled reruns, over ${esc(duration(input.startedAt, input.finishedAt))}.</p>
+<p class="lede">${detection.flaky.length} flaky test${detection.flaky.length === 1 ? "" : "s"}${handled.length ? ` (${handled.length} handled in an earlier cycle)` : ""} found in <b>${esc(detection.repoDir)}</b> across ${detection.totalRuns} shuffled reruns, over ${esc(duration(input.startedAt, input.finishedAt))}.</p>
 <p class="sub">This page lists what worked and also what did not.</p></div></div>
 
 <section><p class="eyebrow">The headline</p><h2>${esc(headline.n)} ${esc(headline.l)}</h2>
@@ -171,7 +180,11 @@ ${grouped.length ? `<section><p class="eyebrow">Grouped root causes</p><h2>${gro
 <div class="panel">${groupedHtml}</div></section>
 
 ` : ""}<section><p class="eyebrow">What went wrong</p><h2>Rejected and unresolved (${problems.length})</h2>
-<div class="panel">${problems.length ? problemHtml : `<div class="empty">Every detected flaky test was resolved.</div>`}</div></section>
+<div class="panel">${problems.length ? problemHtml : `<div class="empty">Every detected flaky test was resolved.</div>`}</div>
+${regressionHtml ? `<h2 style="margin-top:28px">Regressed since last fix (${input.regressions!.length})</h2><div class="panel">${regressionHtml}</div>` : ""}</section>
+${handled.length ? `
+<section><p class="eyebrow">Earlier in this shift</p><h2>Left alone: handled in an earlier cycle (${handled.length})</h2>
+<div class="panel"><table><thead><tr><th>Test</th><th>Status</th><th>Run</th></tr></thead><tbody>${handledHtml}</tbody></table></div></section>` : ""}
 
 <section><p class="eyebrow">Cheats blocked</p><h2>${cheats.length} fix${cheats.length === 1 ? "" : "es"} rejected for hiding the problem</h2>
 <div class="panel">${cheats.length ? `<table><thead><tr><th>Test</th><th>Attempt</th><th>Rules broken</th><th>Recovered</th></tr></thead><tbody>${cheatHtml}</tbody></table>` : `<div class="empty">No cheat fixes were attempted.</div>`}</div></section>

@@ -40,6 +40,8 @@ export interface DetectionSummary {
   testsSeen: number;
   flaky: FlakinessStat[];
   alwaysFailing: FlakinessStat[];
+  /** Every test id seen. Absent for runs from before it was recorded. */
+  testIds?: string[];
   /** Median wall time of one full suite run, in ms. Absent for runs from before timings were recorded. */
   suiteMs?: number;
   /** Up to 5 failing seeds per flaky test, to reproduce the failing order. */
@@ -124,6 +126,7 @@ function buildSummary(meta: RunMeta, paths: RunPaths, now: () => Date): Detectio
     totalRuns: results.reduce((sum, r) => sum + r.runs, 0),
     batches: results.length,
     testsSeen: stats.length,
+    testIds: stats.map((s) => s.id).sort((a, b) => a.localeCompare(b)),
     ...(suiteMs === null ? {} : { suiteMs }),
     flaky,
     alwaysFailing: stats.filter((s) => s.failures === s.runs),

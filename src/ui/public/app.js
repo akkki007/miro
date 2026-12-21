@@ -74,7 +74,7 @@ function renderServices() {
 }
 
 function optsFor(id) {
-  return (state.opts[id] ??= { mode: "hunt", reruns: 50, verifyRuns: 200, fixer: state.defaultFixer });
+  return (state.opts[id] ??= { mode: "hunt", reruns: 50, verifyRuns: 200, fixer: state.defaultFixer, hours: 7, intervalMin: 45 });
 }
 
 const roleName = (r) => r.charAt(0).toUpperCase() + r.slice(1);
@@ -119,6 +119,35 @@ function handoffBlock(run) {
     }));
 }
 
+const MODE_NAMES = { shift: "Overnight shift", hunt: "Full hunt", detect: "Find flaky tests" };
+const CYCLE_TAGS = { done: "fixed", failed: "rejected" };
+const shortId = (id) => id.split("::").pop() ?? id;
+
+/** Overnight shift: cycles done, a per-test status strip from runs/history.json, and one row per cycle. */
+function shiftBlock(run) {
+  const s = run.shift;
+  if (!s) return null;
+  const done = s.cycles.length;
+  const caught = s.cycles.reduce((n, c) => n + c.regressions, 0);
+  const left = s.endsAt ? Math.max(0, new Date(s.endsAt).getTime() - Date.now()) : 0;
+  return h("div", { class: "shift" },
+    h("div", { class: "bar", role: "progressbar", "aria-valuenow": done, "aria-valuemin": 0, "aria-valuemax": s.cycleCount },
+      h("i", { style: `width:${s.cycleCount ? Math.round((done / s.cycleCount) * 100) : 0}%` })),
+    h("p", { class: "bar-note" },
+      `Cycle ${done} of ${s.cycleCount}${s.intervalMs ? ` · every ${Math.round(s.intervalMs / 60000)} min` : ""}${left && run.state === "running" ? ` · ${Math.round(left / 60000)} min left` : ""}${caught ? ` · ${caught} regression${caught === 1 ? "" : "s"} caught` : ""}${s.resumes ? ` · resumed ${s.resumes}×` : ""}`),
+    s.history.length > 0 && h("div", { class: "flow", "aria-label": "Test status" },
+      s.history.map((t) => h("span", { class: `tag ${t.state}`, title: `${t.testId} · ${t.state} since ${new Date(t.since).toLocaleString()}` }, `${t.state} · ${shortId(t.testId)}`))),
+    s.cycles.length > 0 && h("table", { class: "offenders" },
+      h("thead", {}, h("tr", {}, h("th", {}, "Cycle"), h("th", {}, "Started"), h("th", {}, "Status"), h("th", {}, "Fixed"), h("th", {}, "Regressed"), h("th", {}, ""))),
+      h("tbody", {}, s.cycles.map((c) => h("tr", {},
+        h("td", { class: "num" }, String(c.cycle)),
+        h("td", {}, c.startedAt ? new Date(c.startedAt).toLocaleTimeString() : "–"),
+        h("td", {}, h("span", { class: `tag ${CYCLE_TAGS[c.status] ?? ""}` }, c.status)),
+        h("td", { class: "num" }, String(c.fixed)),
+        h("td", { class: "num" }, String(c.regressions)),
+        h("td", {}, c.hasReport ? h("a", { href: `/api/runs/${run.runId}/${c.runId}.html`, target: "_blank", rel: "noopener" }, "Report") : ""))))));
+}
+
 function runBlock(run) {
   const live = run.state === "running";
   const pctDone = run.batchCount ? Math.round((run.batchesDone / run.batchCount) * 100) : 0;
@@ -127,21 +156,22 @@ function runBlock(run) {
   const fixedN = run.outcomes.filter((o) => o.status === "fixed").length;
   return h("div", { class: "run" },
     h("div", { class: "run-top" },
-      h("span", { class: "chip" }, h("i", { class: `dot ${dotClass}` }), `${label} · ${run.mode === "hunt" ? "Full hunt" : "Find flaky tests"} · ${run.runId}`),
+      h("span", { class: "chip" }, h("i", { class: `dot ${dotClass}` }), `${label} · ${MODE_NAMES[run.mode] ?? run.mode} · ${run.runId}`),
       h("div", { class: "actions" },
         live && h("button", { class: "btn-outline danger", onclick: () => act(`/api/runs/${run.runId}/stop`) }, "Stop"),
         run.state === "stopped" && h("button", { class: "btn-outline", onclick: () => act(`/api/runs/${run.runId}/resume`) }, "Resume"),
-        run.hasReport && h("a", { class: "btn-outline", href: `/api/runs/${run.runId}/report.html`, target: "_blank", rel: "noopener" }, "Morning report"),
+        run.hasReport && h("a", { class: "btn-outline", href: `/api/runs/${run.runId}/report.html`, target: "_blank", rel: "noopener" }, run.mode === "shift" ? "Shift report" : "Morning report"),
         run.hasReport && h("button", { class: "btn-outline", onclick: () => toggleReport(run.runId) }, state.reports[run.runId] ? "Hide markdown" : "Markdown"),
         h("button", { class: "btn-outline", onclick: () => toggleLog(run.runId) }, state.logs[run.runId] !== undefined ? "Hide log" : "Run log"))),
+    shiftBlock(run),
     run.batchCount > 0 && h("div", {},
       h("div", { class: "bar", role: "progressbar", "aria-valuenow": pctDone, "aria-valuemin": 0, "aria-valuemax": 100 }, h("i", { style: `width:${pctDone}%` })),
       h("p", { class: "bar-note" }, `${run.batchesDone} of ${run.batchCount} batches saved · ${run.reruns} shuffled reruns`)),
     run.testsSeen > 0 && h("div", { class: "stats" },
       h("div", {}, h("div", { class: "stat-n" }, `${run.flaky.length} of ${run.testsSeen}`), h("div", { class: "stat-l" }, "tests are flaky")),
       h("hr"),
-      h("div", {}, h("div", { class: "stat-n" }, run.mode === "hunt" ? `${fixedN} fixed` : run.flaky.length ? pct(Math.max(...run.flaky.map((f) => f.failureRate))) : "0%"),
-        h("div", { class: "stat-l" }, run.mode === "hunt" ? "verified and gate-checked" : "worst failure rate"))),
+      h("div", {}, h("div", { class: "stat-n" }, run.mode !== "detect" ? `${fixedN} fixed` : run.flaky.length ? pct(Math.max(...run.flaky.map((f) => f.failureRate))) : "0%"),
+        h("div", { class: "stat-l" }, run.mode !== "detect" ? "verified and gate-checked" : "worst failure rate"))),
     impactBlock(run),
     run.flaky.length > 0 && h("table", { class: "offenders" },
       h("thead", {}, h("tr", {}, h("th", {}, "Rate"), h("th", { title: "Share of flaky-red CI builds this test takes part in (estimate)" }, "Red builds"), h("th", {}, "Test"), run.outcomes.length ? h("th", {}, "Outcome") : null)),
@@ -166,21 +196,26 @@ function startPanel(repo) {
   const rerender = () => renderRepos();
   const seg = (key, items) => h("div", { class: "seg", role: "group" },
     items.map(([v, text]) => h("button", { type: "button", "aria-pressed": String(o[key] === v), onclick: () => { o[key] = v; rerender(); } }, text)));
-  const num = (key, label) => h("label", { class: "label" }, label,
-    h("input", { class: "field", type: "number", min: 2, max: 1000, value: o[key], oninput: (e) => { o[key] = Number(e.target.value); } }));
+  const num = (key, label, min = 2, max = 1000, step = 1) => h("label", { class: "label" }, label,
+    h("input", { class: "field", type: "number", min, max, step, value: o[key], oninput: (e) => { o[key] = Number(e.target.value); } }));
+  const fixing = o.mode !== "detect";
   const err = h("p", { class: "error", hidden: true, role: "alert" });
   return h("div", { class: "start" },
     h("div", { class: "row" },
-      h("div", { class: "label" }, "What to run", seg("mode", [["hunt", "Full hunt"], ["detect", "Find only"]])),
+      h("div", { class: "label" }, "What to run", seg("mode", [["hunt", "Full hunt"], ["detect", "Find only"], ["shift", "Overnight shift"]])),
       num("reruns", "Detection reruns"),
-      o.mode === "hunt" && num("verifyRuns", "Verify reruns"),
-      o.mode === "hunt" && h("div", { class: "label" }, "Fixer", seg("fixer", [["omega", "Omega"], ["tirion", "Tirion"]]))),
+      fixing && num("verifyRuns", "Verify reruns"),
+      fixing && h("div", { class: "label" }, "Fixer", seg("fixer", [["omega", "Omega"], ["tirion", "Tirion"]]))),
+    o.mode === "shift" && h("div", { class: "row" },
+      num("hours", "Shift length (hours)", 0.01, 24, 0.25),
+      num("intervalMin", "Minutes between cycles", 1, 240),
+      h("p", { class: "bar-note" }, "Each cycle hunts new flaky tests and re-checks earlier fixes for regressions.")),
     h("div", { class: "row" },
       h("button", { class: "btn-3d", type: "button", onclick: async (e) => {
         e.currentTarget.disabled = true;
-        try { await api(`/api/repos/${repo.id}/runs`, "POST", { mode: o.mode, reruns: o.reruns, verifyRuns: o.verifyRuns, fixer: o.fixer }); state.open.delete(repo.id); await refresh(); }
+        try { await api(`/api/repos/${repo.id}/runs`, "POST", { mode: o.mode, reruns: o.reruns, verifyRuns: o.verifyRuns, fixer: o.fixer, ...(o.mode === "shift" ? { hours: o.hours, intervalMin: o.intervalMin } : {}) }); state.open.delete(repo.id); await refresh(); }
         catch (x) { err.textContent = x.message; err.hidden = false; e.currentTarget.disabled = false; }
-      } }, "Start the night shift", arrow()),
+      } }, o.mode === "shift" ? "Start overnight shift" : "Start the night shift", arrow()),
       h("button", { class: "btn-outline", type: "button", onclick: () => { state.open.delete(repo.id); rerender(); } }, "Cancel")),
     err);
 }

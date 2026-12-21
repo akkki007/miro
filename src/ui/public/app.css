@@ -153,6 +153,9 @@ td.id { overflow-wrap: anywhere; color: #2a2a2c; }
 .tag.fixed { background: #e3f5ec; color: #146c43; }
 .tag.rejected, .tag.unresolved { background: #fdeceb; color: #b3261e; }
 .tag.back { background: #fff4d6; color: #8a5a00; }
+.tag.healthy { background: #e3f5ec; color: #146c43; }
+.tag.flaky { background: #fff4d6; color: #8a5a00; }
+.tag.regressed { background: #fdeceb; color: #b3261e; }
 .handoffs { margin-top: 14px; }
 .groups { margin-top: 14px; }
 .group { padding: 8px 0; border-top: 1px solid var(--line); font-size: 12px; }

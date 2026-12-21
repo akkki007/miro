@@ -89,8 +89,33 @@ export interface NightShiftEnv {
   maxRuntimeMs?: number;
   /** Skip the final Omega approval pause (useful in automated tests; default false). */
   skipApprovalPause?: boolean;
+  /**
+   * Tests a long shift already handled in an earlier cycle (fix waiting for review, or a dead end).
+   * Triage leaves them out, so no cycle repeats that work; the report lists them.
+   */
+  alreadyHandled?: HandledTest[];
+  /** Fixes an earlier cycle verified that no longer hold (from the shift's regression watch). */
+  regressions?: RegressionNote[];
+  /** Spend file shared across runs (a shift's cycles), instead of one per run. */
+  budgetPath?: string;
+  /** Record this run as the latest for `resume` without an id (default true; a shift records itself). */
+  setLatest?: boolean;
   force?: boolean;
   now?: () => Date;
+}
+
+export interface HandledTest {
+  testId: string;
+  /** "fixed": a verified fix is waiting for review. Otherwise the last outcome. */
+  status: "fixed" | "rejected" | "unresolved";
+  runId: string;
+}
+
+export interface RegressionNote {
+  testId: string;
+  /** The run whose verified fix no longer holds. */
+  fixedIn: string;
+  reason: string;
 }
 
 export interface NightShiftResult {
@@ -268,7 +293,20 @@ function pipelinePaths(stateDir: string, runId: string) {
   };
 }
 
-function prepareIsolatedWorkspace(sourceRepoDir: string, targetDir: string): string {
+/** A run's detection summary and the outcome of every test it remediated. */
+export function loadRunOutcomes(stateDir: string, runId: string): { summary: DetectionSummary | null; outcomes: TestFixOutcome[] } {
+  const paths = pipelinePaths(stateDir, runId);
+  if (!existsSync(paths.summary)) return { summary: null, outcomes: [] };
+  const summary = readJson<DetectionSummary>(paths.summary);
+  const outcomes = summary.flaky
+    .map((f, i) => join(paths.outcomesDir, `${indexName(i, f.id)}.json`))
+    .filter((file) => existsSync(file))
+    .map((file) => readJson<TestFixOutcome>(file));
+  return { summary, outcomes };
+}
+
+/** Copies the repo (without node_modules) into `targetDir` with a fresh baseline commit, so a diff shows only new edits. */
+export function prepareIsolatedWorkspace(sourceRepoDir: string, targetDir: string): string {
   rmSync(targetDir, { recursive: true, force: true });
   mkdirSync(targetDir, { recursive: true });
   cpSync(resolve(sourceRepoDir), targetDir, {
@@ -299,7 +337,7 @@ async function executePipeline(
   const reportPath = join(env.reportsDir, `${meta.runId}.md`);
   const outcomeFileFor = (index: number, testId: string) => join(paths.outcomesDir, `${indexName(index, testId)}.json`);
   const budget = new SpendTracker({
-    path: paths.budget,
+    path: env.budgetPath ?? paths.budget,
     runId: meta.runId,
     budgetUsd: meta.config.budgetUsd,
     log,
@@ -348,9 +386,15 @@ async function executePipeline(
     execute: async ({ runId }: { runId: string }) => {
       if (runId !== meta.runId) throw new Error(`Run id mismatch: ${runId}`);
       const reused = existsSync(paths.groups);
+      const handledIds = new Set((env.alreadyHandled ?? []).map((h) => h.testId));
+      const flakyNow = readJson<DetectionSummary>(paths.summary).flaky;
       const triage = reused
         ? readJson<TriageResult>(paths.groups)
-        : await triageFlaky(readJson<DetectionSummary>(paths.summary).flaky, env.sonar, now);
+        : await triageFlaky(flakyNow.filter((f) => !handledIds.has(f.id)), env.sonar, now);
+      const skipped = flakyNow.filter((f) => handledIds.has(f.id)).map((f) => f.id);
+      if (!reused && skipped.length > 0) {
+        log.append({ type: "triage.skipped", runId: meta.runId, reason: "handled in an earlier cycle of this shift", testIds: skipped });
+      }
       for (const g of triage.groups) {
         createHandoffTrail(handoffs, subjectOf(g)).pass(
           "triage",
@@ -689,10 +733,13 @@ async function executePipeline(
     execute: ({ runId }: { runId: string }) => {
       if (runId !== meta.runId) throw new Error(`Run id mismatch: ${runId}`);
       const detection = readJson<DetectionSummary>(paths.summary);
-      const outcomes: TestFixOutcome[] = detection.flaky.map((f, i) => {
-        const file = outcomeFileFor(i, f.id);
-        return readJson<TestFixOutcome>(file);
-      });
+      // Tests handled in an earlier shift cycle have no outcome in this run.
+      const outcomes: TestFixOutcome[] = detection.flaky
+        .map((f, i) => outcomeFileFor(i, f.id))
+        .filter((file) => existsSync(file))
+        .map((file) => readJson<TestFixOutcome>(file));
+      const flakyIds = new Set(detection.flaky.map((f) => f.id));
+      const alreadyHandled = (env.alreadyHandled ?? []).filter((h) => flakyIds.has(h.testId));
 
       const reportInput: MorningReportInput = {
         runId: meta.runId,
@@ -708,8 +755,14 @@ async function executePipeline(
           flaky: detection.flaky,
           suiteMs: detection.suiteMs,
           ciRunsPerMonth: meta.config.ciRunsPerMonth,
-          fixedIds: outcomes.filter((o) => o.status === "fixed").map((o) => o.testId),
+          // A fix from an earlier cycle (waiting for review) counts too.
+          fixedIds: [
+            ...outcomes.filter((o) => o.status === "fixed").map((o) => o.testId),
+            ...alreadyHandled.filter((h) => h.status === "fixed").map((h) => h.testId),
+          ],
         }),
+        ...(alreadyHandled.length > 0 ? { alreadyHandled } : {}),
+        ...(env.regressions?.length ? { regressions: env.regressions } : {}),
       };
       const impact = reportInput.impact!;
       log.append({
@@ -847,7 +900,7 @@ export async function startNightShift(
       resumes: 0,
     };
     writeJsonAtomic(paths.pipelineMeta, meta);
-    setLatestRun(env.stateDir, runId);
+    if (env.setLatest !== false) setLatestRun(env.stateDir, runId);
     return await executePipeline(meta, env, false);
   } finally {
     release();

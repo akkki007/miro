@@ -1,10 +1,11 @@
 // Usage:
 //   node src/cli.ts start  [--run-id <id>] [--reruns <n>] [--batch-size <n>] [--repo <dir>]
 //   node src/cli.ts hunt   [--run-id <id>] [--reruns <n>] [--batch-size <n>] [--verify-runs <n>] [--repo <dir>] [--publish-prs] [--publish-issue]  [--fixer omega|tirion]
+//   node src/cli.ts shift  --hours <h> --interval <45m|1h|90s> [--run-id <id>] [--repo <dir>] [--reruns <n>] [--verify-runs <n>] [--fixer omega|tirion] [--publish-prs]
 //   node src/cli.ts resume [<run-id>] [--force]
 //   node src/cli.ts status [<run-id>]
 //   node src/cli.ts report [<run-id>]
-// Shared options: --state-dir <dir> (default .nightshift), --log-dir <dir> (default logs), --reports-dir <dir> (default reports)
+// Shared options: --state-dir <dir> (default .nightshift), --log-dir <dir> (default runs), --reports-dir <dir> (default reports)
 import { existsSync, readdirSync } from "node:fs";
 import { basename, join } from "node:path";
 import { parseArgs } from "node:util";
@@ -19,17 +20,21 @@ import {
 } from "./runner/detect.ts";
 import { assertRunId, latestRun, readJson, runPaths, type RunMeta } from "./runner/runState.ts";
 import { resumeNightShift, startNightShift, type NightShiftResult } from "./workflow/nightshift.ts";
+import { isShift, loadCycles, parseInterval, resumeShift, startShift, type ShiftResult } from "./workflow/shift.ts";
 import config from "../nightshift.config.ts";
 
 const USAGE = `Night Shift: finds, fixes, verifies and gate-checks flaky tests overnight.
 
   nightshift start  [--run-id <id>] [--reruns <n>] [--batch-size <n>] [--repo <dir>]
   nightshift hunt   [--run-id <id>] [--reruns <n>] [--batch-size <n>] [--verify-runs <n>] [--repo <dir>] [--publish-prs] [--publish-issue]  [--fixer omega|tirion]
+  nightshift shift  --hours <h> --interval <45m|1h|90s> [--run-id <id>] [--repo <dir>] [--reruns <n>] [--verify-runs <n>] [--fixer omega|tirion] [--publish-prs]
+                    An unattended overnight shift: every interval, re-check earlier fixes for regressions,
+                    re-detect and hunt new flaky tests, and update runs/history.json.
   nightshift resume [<run-id>] [--force]
   nightshift status [<run-id>]
   nightshift report [<run-id>]
 
-Shared options: --state-dir <dir> (default .nightshift), --log-dir <dir> (default logs), --reports-dir <dir> (default reports)
+Shared options: --state-dir <dir> (default .nightshift), --log-dir <dir> (default runs), --reports-dir <dir> (default reports)
 Without a run id, resume, status and report use the most recent run.`;
 
 function intOption(name: string, value: string | undefined): number | undefined {
@@ -86,6 +91,23 @@ function printPipelineResult(result: NightShiftResult): number {
   return 0;
 }
 
+function printShiftResult(result: ShiftResult): number {
+  const fixed = result.cycles.reduce((n, c) => n + c.fixed, 0);
+  const regressions = result.cycles.reduce((n, c) => n + c.regressions.length, 0);
+  console.log(`Shift ${result.shiftId}: ${result.status} after ${result.cycles.length} cycle(s) (fixed: ${fixed}, regressions caught: ${regressions})`);
+  if (existsSync(result.reportPath)) console.log(`Shift report: ${result.reportPath}`);
+  console.log(`Shift log: ${result.logPath}`);
+  console.log(`History: ${result.historyPath}`);
+  if (result.status === "failed") {
+    console.error(`Error: ${result.error}`);
+    console.error(`Continue with: nightshift resume ${result.shiftId}`);
+    return 1;
+  }
+  return 0;
+}
+
+const fixerOption = (value: string | undefined) => (["tirion", "omega"] as const).find((f) => f === value);
+
 async function main(argv: string[]): Promise<number> {
   const { values, positionals } = parseArgs({
     args: argv,
@@ -102,6 +124,8 @@ async function main(argv: string[]): Promise<number> {
       "publish-prs": { type: "boolean", default: false },
       "publish-issue": { type: "boolean", default: false },
       fixer: { type: "string" },
+      hours: { type: "string" },
+      interval: { type: "string", default: "45m" },
       force: { type: "boolean", default: false },
       help: { type: "boolean", short: "h", default: false },
     },
@@ -153,22 +177,54 @@ async function main(argv: string[]): Promise<number> {
           reportsDir,
           publishPrs: values["publish-prs"],
           publishIssue: values["publish-issue"],
-          fixerBackend: values.fixer === "tirion" ? "tirion" : values.fixer === "omega" ? "omega" : undefined,
+          fixerBackend: fixerOption(values.fixer),
           force: values.force,
         },
         values["run-id"],
       );
       return printPipelineResult(result);
     }
+    case "shift": {
+      const hours = Number(values.hours);
+      if (!values.hours || !(hours > 0)) throw new Error("--hours must be a positive number, e.g. --hours 7");
+      const reruns = intOption("reruns", values.reruns) ?? config.reruns;
+      const requestedBatch = intOption("batch-size", values["batch-size"]);
+      const runConfig = validateConfig({
+        ...config,
+        repoDir: values.repo ?? config.repoDir,
+        reruns,
+        batchSize: requestedBatch ?? Math.min(config.batchSize, reruns),
+        verifyRuns: intOption("verify-runs", values["verify-runs"]) ?? config.verifyRuns,
+      });
+      const result = await startShift(
+        runConfig,
+        { hours, intervalMs: parseInterval(values.interval) },
+        {
+          stateDir,
+          logDir: values["log-dir"],
+          reportsDir,
+          publishPrs: values["publish-prs"],
+          fixerBackend: fixerOption(values.fixer),
+          force: values.force,
+        },
+        values["run-id"],
+      );
+      return printShiftResult(result);
+    }
     case "resume": {
       const runId = pickRun();
+      if (isShift(stateDir, runId)) {
+        return printShiftResult(
+          await resumeShift(runId, { stateDir, logDir: values["log-dir"], reportsDir, fixerBackend: fixerOption(values.fixer), force: values.force }),
+        );
+      }
       const paths = runPaths(stateDir, runId);
       if (existsSync(join(paths.dir, "pipeline.json"))) {
         const result = await resumeNightShift(runId, {
           stateDir,
           logDir: values["log-dir"],
           reportsDir,
-          fixerBackend: values.fixer === "tirion" ? "tirion" : values.fixer === "omega" ? "omega" : undefined,
+          fixerBackend: fixerOption(values.fixer),
           force: values.force,
         });
         return printPipelineResult(result);
@@ -177,6 +233,14 @@ async function main(argv: string[]): Promise<number> {
     }
     case "status": {
       const runId = pickRun();
+      if (isShift(stateDir, runId)) {
+        const cycles = loadCycles(stateDir, runId);
+        console.log(`Shift ${runId}: ${cycles.length} cycle(s) finished`);
+        for (const c of cycles) {
+          console.log(`  cycle ${c.cycle} ${c.status} at ${c.startedAt ?? c.scheduledAt}: ${c.flaky} flaky, ${c.fixed} fixed, ${c.skipped} skipped, ${c.regressions.length} regressed${c.error ? ` (${c.error})` : ""}`);
+        }
+        return 0;
+      }
       const paths = runPaths(stateDir, runId);
       if (!existsSync(paths.meta)) throw new Error(`No run "${runId}" in ${stateDir}`);
       const meta = readJson<RunMeta>(paths.meta);

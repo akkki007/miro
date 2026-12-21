@@ -7,7 +7,9 @@ import { readJson, runPaths, writeJsonAtomic, assertRunId } from "../runner/runS
 import type { DetectionSummary } from "../runner/detect.ts";
 import { findTirion } from "../tools/binaries.ts";
 import { handoffLanes, readHandoffs, type HandoffLane } from "../tools/handoff.ts";
+import { loadHistory } from "../tools/history.ts";
 import { estimateImpact } from "../tools/impact.ts";
+import { loadCycles, type ShiftMeta } from "../workflow/shift.ts";
 import { RepoRegistry, type RepoRecord } from "./repos.ts";
 
 export interface UiServerOptions {
@@ -24,9 +26,12 @@ export interface UiServerOptions {
 interface UiRun {
   runId: string;
   repoId: string;
-  mode: "detect" | "hunt";
+  mode: RunMode;
   fixer: "omega" | "tirion";
   reruns: number;
+  /** Overnight shift only. */
+  hours?: number;
+  intervalMin?: number;
   startedAt: string;
   pid: number;
 }
@@ -58,6 +63,18 @@ class HttpError extends Error {
     super(message);
     this.status = status;
   }
+}
+
+const RUN_MODES = ["detect", "hunt", "shift"] as const;
+type RunMode = (typeof RUN_MODES)[number];
+
+/** The report file (without extension) a page name refers to: "report", or "<shift>-c<n>" for a shift cycle. */
+function reportPageName(run: { runId: string; mode: RunMode }, page: string): string {
+  if (page === "report") return run.runId;
+  const prefix = `${run.runId}-c`;
+  const cycle = run.mode === "shift" && page.startsWith(prefix) ? Number(page.slice(prefix.length)) : Number.NaN;
+  if (!Number.isInteger(cycle) || cycle < 1 || cycle > 9999) throw new HttpError(404, "Not found.");
+  return `${prefix}${cycle}`;
 }
 
 export function createUiServer(opts: UiServerOptions = {}): Server {
@@ -172,15 +189,42 @@ export function createUiServer(opts: UiServerOptions = {}): Server {
 
   const defaultFixer = (): UiRun["fixer"] => (findTirion(env) ? "tirion" : "omega");
 
+  /** A shift's progress, its per-test status strip, and the cycle whose results the view shows (the latest with data). */
+  function shiftView(run: UiRun) {
+    const shiftFile = join(runPaths(stateDir, run.runId).dir, "shift.json");
+    const meta = existsSync(shiftFile) ? readJson<ShiftMeta>(shiftFile) : undefined;
+    const cycles = loadCycles(stateDir, run.runId);
+    const started = [...Array(meta?.cycleCount ?? 0).keys()].map((i) => `${run.runId}-c${i + 1}`).filter((id) => existsSync(runPaths(stateDir, id).summary));
+    const history = loadHistory(join(logDir, "history.json"));
+    const strip = Object.values(history.tests)
+      .filter((e) => e.transitions.some((t) => t.runId.startsWith(`${run.runId}-c`)))
+      .map((e) => ({ testId: e.testId, state: e.state, since: e.since }));
+    return {
+      dataRunId: started.at(-1),
+      shift: {
+        cycleCount: meta?.cycleCount ?? 0,
+        endsAt: meta?.endsAt,
+        intervalMs: meta?.intervalMs,
+        resumes: meta?.resumes ?? 0,
+        cycles: cycles.map((c) => ({ cycle: c.cycle, runId: c.runId, status: c.status, startedAt: c.startedAt ?? c.scheduledAt, fixed: c.fixed, regressions: c.regressions.length, hasReport: existsSync(join(reportsDir, `${c.runId}.html`)) })),
+        history: strip,
+      },
+    };
+  }
+
   function runView(run: UiRun) {
     const repo = repos.get(run.repoId);
-    const paths = runPaths(stateDir, run.runId);
+    const shift = run.mode === "shift" ? shiftView(run) : undefined;
+    // A shift shows the results of its latest cycle that has data.
+    const dataRunId = shift ? (shift.dataRunId ?? run.runId) : run.runId;
+    const paths = runPaths(stateDir, dataRunId);
     const meta = existsSync(paths.meta) ? readJson<{ batchCount: number; reruns: number }>(paths.meta) : undefined;
     const batchesDone = existsSync(paths.batchesDir) ? readdirSync(paths.batchesDir).filter((f) => f.endsWith(".json")).length : 0;
     const summary = existsSync(paths.summary) ? readJson<DetectionSummary>(paths.summary) : undefined;
     const reportPath = join(reportsDir, `${run.runId}.md`);
     const alive = run.pid > 0 && isAlive(run.pid);
     const finished = run.mode === "detect" ? Boolean(summary) : existsSync(reportPath);
+    const lanes = lanesFor(dataRunId);
     const outcomesDir = join(paths.dir, "outcomes");
     const outcomes = existsSync(outcomesDir) ? readdirSync(outcomesDir).filter((f) => f.endsWith(".json")).map((f) => readJson<{ testId: string; status: string; finalReason: string }>(join(outcomesDir, f))) : [];
     const state = alive ? "running" : finished ? "finished" : "stopped";
@@ -212,7 +256,8 @@ export function createUiServer(opts: UiServerOptions = {}): Server {
       testsSeen: summary?.testsSeen ?? 0,
       outcomes: outcomes.map((o) => ({ testId: o.testId, status: o.status, reason: o.finalReason })),
       hasReport: existsSync(reportPath),
-      handoffs: lanesFor(run.runId),
+      handoffs: lanes,
+      ...(shift ? { shift: shift.shift, dataRunId } : {}),
       groups,
       impact,
     };
@@ -248,17 +293,28 @@ export function createUiServer(opts: UiServerOptions = {}): Server {
     return n;
   };
 
+  const numIn = (v: unknown, fallback: number, min: number, max: number): number => {
+    if (v === undefined || v === null || v === "") return fallback;
+    const n = Number(v);
+    if (!Number.isFinite(n) || n < min || n > max) throw new HttpError(400, `Value must be a number between ${min} and ${max}.`);
+    return n;
+  };
+
   function startRun(repo: RepoRecord, body: Record<string, unknown>): ReturnType<typeof runView> {
-    const mode = body.mode === "detect" ? "detect" : "hunt";
+    const mode = RUN_MODES.find((m) => m === body.mode) ?? "hunt";
     const fixer = body.fixer === "tirion" || body.fixer === "omega" ? body.fixer : defaultFixer();
     const reruns = intIn(body.reruns, 50, 2, 1000);
     const batchSize = Math.min(intIn(body.batchSize, 10, 1, 100), reruns);
     const verifyRuns = intIn(body.verifyRuns, 200, 1, 1000);
-    const runId = assertRunId(`${repo.id}-${randomBytes(3).toString("hex")}`.slice(0, 60));
-    const args = [mode === "detect" ? "start" : "hunt", "--run-id", runId, "--repo", repo.dir, "--reruns", String(reruns), "--batch-size", String(batchSize)];
-    if (mode === "hunt") args.push("--verify-runs", String(verifyRuns), "--fixer", fixer);
+    // A shift's cycle runs are "<id>-c<n>", so its id is kept shorter.
+    const runId = assertRunId(`${repo.id.slice(0, mode === "shift" ? 40 : 53)}-${randomBytes(3).toString("hex")}`);
+    const args = [mode === "detect" ? "start" : mode, "--run-id", runId, "--repo", repo.dir, "--reruns", String(reruns), "--batch-size", String(batchSize)];
+    if (mode !== "detect") args.push("--verify-runs", String(verifyRuns), "--fixer", fixer);
+    const hours = mode === "shift" ? numIn(body.hours, 7, 0.01, 24) : undefined;
+    const intervalMin = mode === "shift" ? intIn(body.intervalMin, 45, 1, 240) : undefined;
+    if (mode === "shift") args.push("--hours", String(hours), "--interval", `${intervalMin}m`);
     const pid = spawnCli(args, join(outDir, `${runId}.out`));
-    const run: UiRun = { runId, repoId: repo.id, mode, fixer, reruns, startedAt: new Date().toISOString(), pid };
+    const run: UiRun = { runId, repoId: repo.id, mode, fixer, reruns, startedAt: new Date().toISOString(), pid, ...(mode === "shift" ? { hours, intervalMin } : {}) };
     saveRuns([...loadRuns(), run]);
     return runView(run);
   }
@@ -298,12 +354,14 @@ export function createUiServer(opts: UiServerOptions = {}): Server {
           return send(201, startRun(repo, await readBody(req)));
         }
       }
-      const pageMatch = /^\/api\/runs\/([a-z0-9-]+)\/report\.html$/.exec(path);
+      // A run's HTML report (/api/runs/<id>/report.html) or, for a shift, a cycle's report as the shift
+      // report links it (/api/runs/<shift>/<shift>-c<n>.html).
+      const pageMatch = /^\/api\/runs\/([a-z0-9-]+)\/([a-z0-9-]+)\.html$/.exec(path);
       if (method === "GET" && pageMatch) {
-        // The file name comes from our own run index, not from the request.
+        // The file name comes from our own run index and a number, not from the request.
         const known = loadRuns().find((r) => r.runId === pageMatch[1]);
         if (!known) throw new HttpError(404, "Run not found.");
-        const file = join(reportsDir, `${known.runId}.html`);
+        const file = join(reportsDir, `${reportPageName(known, pageMatch[2] ?? "")}.html`);
         if (!existsSync(file)) throw new HttpError(404, "No report yet.");
         res.writeHead(200, { "content-type": MIME[".html"], "cache-control": "no-store" });
         res.end(readFileSync(file));
@@ -328,7 +386,7 @@ export function createUiServer(opts: UiServerOptions = {}): Server {
         }
         if (method === "POST" && action === "resume") {
           if (runView(run).state === "running") throw new HttpError(409, "Run is still active.");
-          const pid = spawnCli(["resume", run.runId, ...(run.mode === "hunt" ? ["--fixer", run.fixer] : [])], join(outDir, `${run.runId}.out`));
+          const pid = spawnCli(["resume", run.runId, ...(run.mode === "detect" ? [] : ["--fixer", run.fixer])], join(outDir, `${run.runId}.out`));
           saveRuns(loadRuns().map((r) => (r.runId === run.runId ? { ...r, pid } : r)));
           return send(200, { ok: true });
         }
