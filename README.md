@@ -27,7 +27,7 @@ and **SonarQube Cloud** ([project overview](https://sonarcloud.io/project/overvi
 | End-to-end Omega workflow (`nightshift hunt`) | Done, end-to-end tested with real git diff + Vitest |
 | Tirion fixer backend (`--fixer tirion`) — hands each fix to `tirion --prompt`; Gatekeeper + Verifier still gate it | Done, unit tested (needs the Tirion CLI installed) |
 | SonarQube issues in the prompts: open Sonar issues for the files involved go to the Detective, Fixer and Tirion | Done, unit tested (needs `SONAR_TOKEN`; no-op without it) |
-| HTML Morning Report (`reports/<run>.html`): headline number, review commands, what went wrong, cheats blocked | Done, unit tested; also opened from the web app |
+| HTML Morning Report (`reports/<run>.html`): the headline leads with CI time saved (estimate), the fix count with grouped fixes ("1 fix resolved 2 tests") and a one-line agent relay; "What went wrong" comes right after it and lists crash resumes (with times), regressions, transient errors, unresolved and rejected tests, and a spent budget; then review commands, grouped root causes, cheats blocked and every hand-off. All test and model text is escaped | Done, unit tested; also opened from the web app |
 | Fail-fast on rejected API keys: the run fails with a clear message instead of listing every test as unresolved | Done, unit tested |
 | Retryable failures — auth/network/provider errors are not final; `resume` retries them | Done, unit tested |
 | Agent roles and hand-offs: Runner → Triage → Detective → Fixer → Gatekeeper → Verifier → Reporter, each logged as an `agent.handoff` event; shown as a timeline in the web app and Morning Report. The Fixer defaults to Tirion when its CLI is installed | Done, unit + end-to-end tested |

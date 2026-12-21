@@ -48,6 +48,8 @@ export interface MorningReportInput {
   outcomes: TestFixOutcome[];
   budget: BudgetState;
   resumesSurvived?: number;
+  /** When each crash resume started. */
+  resumedAt?: string[];
   awaitingApproval?: boolean;
   /** `agent.handoff` events from the run log, in order. */
   handoffs?: HandoffEvent[];

@@ -40,10 +40,73 @@ describe("HTML Morning Report", () => {
   });
 
   test("escapes untrusted text from test names and model output", () => {
-    const html = renderMorningReportHtml(input([base({ testId: "<script>alert(1)</script>", finalReason: "<img src=x onerror=1>" })]));
-    expect(html).not.toContain("<script>alert(1)");
-    expect(html).not.toContain("<img src=x");
+    const evil = "<script>alert(1)</script>";
+    const html = renderMorningReportHtml({
+      ...input([
+        base({ testId: evil, finalReason: "<img src=x onerror=1>" }),
+        base({ testId: `${evil}::fixed`, status: "fixed", group: { groupId: "g-1", key: "k", lead: `${evil}::fixed`, members: [`${evil}::fixed`, `<svg onload=1>`] } as never }),
+      ]),
+      regressions: [{ testId: `<iframe src=x>`, fixedIn: "<b>r0</b>", reason: "<img src=y onerror=2>" }],
+      alreadyHandled: [{ testId: "<object data=x>", status: "fixed", runId: "<i>r0</i>" }],
+      handoffs: [{ ts: "2026-12-21T01:00:00Z", runId: "r1", type: "agent.handoff", from: "runner", to: "triage", testId: evil, artifact: "<u>x</u>" } as never],
+    });
+    for (const raw of ["<script>alert(1)", "<img src=x", "<img src=y", "<svg onload", "<iframe", "<object", "<b>r0", "<i>r0", "<u>x"]) {
+      expect(html).not.toContain(raw);
+    }
     expect(html).toContain("&lt;script&gt;");
+    expect(html).toContain("&lt;iframe src=x&gt;");
+  });
+
+  test("keeps what went wrong prominent: right after the headline, with crashes, regressions, transient errors and unresolved tests", () => {
+    const html = renderMorningReportHtml({
+      ...input([
+        base({ testId: "t/a.test.ts::transient", status: "unresolved", retryable: true }),
+        base({ testId: "t/b.test.ts::stuck", status: "unresolved" }),
+        base({ testId: "t/c.test.ts::gated", status: "rejected" }),
+      ]),
+      resumedAt: ["2026-12-21T03:12:09Z", "2026-12-21T04:50:00Z"],
+      regressions: [{ testId: "t/d.test.ts::d", fixedIn: "r0", reason: "Failed 3 of 20 reruns." }],
+      budget: { budgetUsd: 5, spentUsd: 5, inputTokens: 1, outputTokens: 1, calls: 40 },
+    });
+    expect(html).toContain("6 things went wrong");
+    expect(html).toContain("The run was killed and resumed 2 times (resumed at 03:12 UTC, 04:50 UTC)");
+    expect(html).toContain("1 verified fix stopped holding on newer code.");
+    expect(html).toContain("1 test hit a transient error (network, provider or key). Resume will retry them.");
+    expect(html).toContain("1 test stayed unresolved after every attempt.");
+    expect(html).toContain("1 test had every fix rejected by the Gatekeeper.");
+    expect(html).toContain("The model budget ran out ($5.00 of $5.00).");
+    const order = ["The headline", "What went wrong", "Needs you first", "What worked"].map((k) => html.indexOf(`<p class="eyebrow">${k}</p>`));
+    expect(order.every((i, n) => i > 0 && (n === 0 || i > order[n - 1]!))).toBe(true);
+
+    const clean = renderMorningReportHtml({ ...input([base({ status: "fixed" })]), resumesSurvived: 0 });
+    expect(clean).toContain("Nothing went wrong in this run.");
+  });
+
+  test("puts the agent relay and grouped fixes in the headline", () => {
+    const ev = (from: string, to: string, testId: string, back = false) =>
+      ({ ts: "2026-12-21T01:00:00Z", runId: "r1", type: "agent.handoff", from, to, testId, artifact: "a", ...(back ? { back } : {}) }) as never;
+    const lead = "t/cart.test.ts::book";
+    const fixed = base({ testId: lead, status: "fixed", group: { groupId: "g-1", key: "k", lead, members: [lead, "t/cart.test.ts::pen"] } as never });
+    const html = renderMorningReportHtml({
+      ...input([fixed]),
+      handoffs: [
+        ev("runner", "triage", lead),
+        ev("triage", "detective", lead),
+        ev("detective", "fixer", lead),
+        ev("fixer", "gatekeeper", lead),
+        ev("gatekeeper", "fixer", lead),
+        ev("fixer", "gatekeeper", lead),
+        ev("gatekeeper", "verifier", lead),
+        ev("verifier", "reporter", lead),
+      ],
+    });
+    const headline = html.slice(html.indexOf("The headline"), html.indexOf("What went wrong"));
+    expect(headline).toContain("Agent relay");
+    expect(headline).toContain(">Detective · 1</span>");
+    expect(headline).toContain('<span class="tag warn" title="1 lane reached the Fixer, sent back 1×">Fixer · 1 · 1 sent back</span>');
+    expect(headline).toContain('<div class="l2">1 fix resolved 2 tests</div>');
+    expect(html).toContain('<section id="handoffs">');
+    expect(renderMorningReportHtml(input([fixed]))).not.toContain("Agent relay");
   });
 
   test("shows the agent hand-off timeline, escaping test ids and artifacts", () => {
@@ -78,8 +141,10 @@ describe("HTML Morning Report", () => {
         impact: estimateImpact({ flaky: [{ id: fixed.testId, failureRate: 0.5 }], suiteMs: 120_000, ciRunsPerMonth: 600, fixedIds }),
       });
     const saved = withImpact([fixed.testId]);
-    expect(saved).toContain('<div class="n">≈ 300</div><div class="l">fewer red CI builds a month</div>');
-    expect(saved).toContain('<div class="n">≈ 10.0 h</div><div class="l">of CI time saved a month</div>');
+    // CI time saved leads the headline, before the fix count; red builds follow in the note.
+    expect(saved).toContain('<div class="stats three"><div><div class="n">≈ 10.0 h</div><div class="l">of CI time saved a month</div>');
+    expect(saved.indexOf("of CI time saved a month")).toBeLessThan(saved.indexOf("1 fixed"));
+    expect(saved).toContain("<b>≈ 300</b> fewer red CI builds a month");
     expect(saved).toContain("50% of CI runs go red from flakes, 0% after these fixes");
     expect(saved).toContain("Estimate: assumes tests fail independently");
     expect(withImpact([])).toContain("of CI time lost to re-runs a month");

@@ -60,6 +60,8 @@ export interface NightShiftPipelineMeta {
   publishPrs: boolean;
   publishIssue: boolean;
   resumes: number;
+  /** When each resume started (older runs lack it). */
+  resumedAt?: string[];
 }
 
 interface SavedPipelineCheckpoint {
@@ -811,6 +813,7 @@ async function executePipeline(
       outcomes,
       budget: budget.snapshot(),
       resumesSurvived: meta.resumes,
+      ...(meta.resumedAt?.length ? { resumedAt: meta.resumedAt } : {}),
       awaitingApproval: !env.skipApprovalPause,
       handoffs: readHandoffs(logPath),
       impact: estimateImpact({
@@ -953,6 +956,7 @@ export async function resumeNightShift(runId: string, env: NightShiftEnv): Promi
   try {
     const meta = readJson<NightShiftPipelineMeta>(paths.pipelineMeta);
     meta.resumes += 1;
+    meta.resumedAt = [...(meta.resumedAt ?? []), (env.now ?? (() => new Date()))().toISOString()];
     writeJsonAtomic(paths.pipelineMeta, meta);
     return await executePipeline(meta, env, true);
   } finally {
