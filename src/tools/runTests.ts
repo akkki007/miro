@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
-import { join, relative, resolve } from "node:path";
+import { createRequire } from "node:module";
+import { dirname, join, relative, resolve } from "node:path";
 
 export type TestStatus = "passed" | "failed" | "skipped";
 
@@ -62,6 +63,24 @@ export interface RunTestsResult {
 }
 
 /**
+ * The Vitest CLI the repo under test would use: its own install, or one in a parent folder (an npm
+ * workspace root), found the way Node resolves packages. Running it with this Node needs no shell
+ * and no PATH lookup, and works on Windows, where `npx` (a .cmd script) cannot be spawned.
+ */
+export function findVitestCli(repoDir: string): string {
+  const requireFromRepo = createRequire(join(resolve(repoDir), "package.json"));
+  let pkgPath: string;
+  try {
+    pkgPath = requireFromRepo.resolve("vitest/package.json");
+  } catch {
+    throw new Error(`Vitest is not installed for ${repoDir}. Run npm install in the repo (or its workspace root).`);
+  }
+  const pkg = JSON.parse(readFileSync(pkgPath, "utf8")) as { bin?: string | Record<string, string> };
+  const bin = typeof pkg.bin === "string" ? pkg.bin : (pkg.bin?.vitest ?? "vitest.mjs");
+  return join(dirname(pkgPath), bin);
+}
+
+/**
  * Runs the repo's Vitest suite once with a fixed shuffle seed. A non-zero exit
  * caused by failing tests is normal; it is only an error when no report was
  * produced (setup failure, timeout, crash).
@@ -72,7 +91,9 @@ export function runTests(opts: RunTestsOptions): Promise<RunTestsResult> {
   const reportPath = resolve(join(opts.outputDir, `${opts.runId}-${opts.batchId}-${opts.shuffleSeed}.json`));
 
   return new Promise((resolvePromise, reject) => {
-    const child = spawn("npx", ["vitest", "run", "--reporter=json", `--outputFile=${reportPath}`], {
+    // Inside the executor, so a missing Vitest rejects the promise instead of throwing.
+    const vitestCli = findVitestCli(repoDir);
+    const child = spawn(process.execPath, [vitestCli, "run", "--reporter=json", `--outputFile=${reportPath}`], {
       cwd: repoDir,
       env: { ...process.env, SHUFFLE_SEED: String(opts.shuffleSeed), CI: "1" },
       stdio: ["ignore", "ignore", "pipe"],

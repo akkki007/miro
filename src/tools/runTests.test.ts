@@ -1,8 +1,8 @@
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, test } from "vitest";
-import { parseVitestJson, runTests } from "./runTests.ts";
+import { findVitestCli, parseVitestJson, runTests } from "./runTests.ts";
 
 describe("parseVitestJson", () => {
   test("flattens files into stable ids and trims failure messages", () => {
@@ -56,6 +56,20 @@ describe("runTests", () => {
       ["always passes", "passed"],
       ["always fails", "failed"],
     ]);
+  });
+
+  test("finds Vitest the way Node resolves packages: in the repo or a workspace root above it, never via npx", () => {
+    const cli = findVitestCli(fixture);
+    expect(cli.replaceAll("\\", "/")).toMatch(/\/node_modules\/vitest\/vitest\.mjs$/);
+    expect(findVitestCli(resolve(import.meta.dirname, "../../demo-repo"))).toBe(cli); // npm workspace: hoisted
+  });
+
+  test("rejects with a clear message when the repo has no Vitest installed", async () => {
+    const bare = mkdtempSync(join(tmpdir(), "ns-novitest-"));
+    writeFileSync(join(bare, "package.json"), "{}");
+    await expect(
+      runTests({ repoDir: bare, runId: "t", batchId: "b3", shuffleSeed: 1, outputDir: outputDir(), timeoutMs: 5_000 }),
+    ).rejects.toThrow("Vitest is not installed");
   });
 
   test("rejects when the run produces no report", { timeout: 60_000 }, async () => {
