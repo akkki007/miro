@@ -1,14 +1,14 @@
-// Writes src/data/run.json from the real run a1-check, so every number, dot and bar on the page
-// comes from one recorded run. Run it from landing/: `npm run data`.
+// Writes src/ui/public/data/run.json from the real run a1-check, so every number, dot and bar on the page
+// comes from one recorded run. Run it with `npm run ui:data`.
 import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { handoffLanes, parseHandoffs } from "../../src/tools/handoff.ts";
-import { idleGaps, laneSegments, TimeAxis, type Span } from "../../src/reporter/timeline.ts";
+import { handoffLanes, parseHandoffs } from "../tools/handoff.ts";
+import { idleGaps, laneSegments, TimeAxis, type Span } from "../reporter/timeline.ts";
 
 const ROOT = join(import.meta.dirname, "../..");
 const RUN = join(ROOT, ".nightshift/runs/a1-check");
 const LOG = join(ROOT, "runs/a1-check.jsonl");
-const OUT = join(import.meta.dirname, "../src/data/run.json");
+const OUT = join(import.meta.dirname, "public/data/run.json");
 
 const json = (file: string) => JSON.parse(readFileSync(file, "utf8"));
 const humanize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1).replaceAll("-", " ");

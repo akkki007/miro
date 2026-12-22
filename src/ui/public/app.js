@@ -44,7 +44,7 @@ function svg(tag, attrs = {}, ...kids) {
 
 const icon = (name) => svg("svg", { viewBox: "0 0 16 16", class: "i", "aria-hidden": "true" }, ...ICONS[name].map((d) => svg("path", { d })));
 
-/** The repo drawn as a small office tower, like the landing page: windows lit after a finished run, flickering during one. */
+/** The repo drawn as a small office tower, like the hero scene: windows lit after a finished run, flickering during one. */
 function tower(mood) {
   const windows = [];
   for (let k = 0; k < 12; k++) {

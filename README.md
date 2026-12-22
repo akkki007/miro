@@ -103,13 +103,17 @@ npm run flake-check 50   # rerun demo-repo 50 times, print failure rates
 
 ### Miro web app
 
-Add a repository, see which of the six steps are ready for tonight, and run the night shift from the browser:
+One page for everything: add a repository, see which of the six steps are ready for tonight, run the night shift from the browser, and read how miro works, drawn from the real demo run `a1-check`:
 
 ```bash
 npm run ui               # serves http://127.0.0.1:4174 (localhost only)
 ```
 
-Paste a public https git URL (cloned into `.nightshift/repos/`) or a local path, pick *Find only*, *Full hunt* or *Overnight shift* (with its length and the minutes between cycles), and start. Runs are detached CLI processes, so closing the app or restarting the server never interrupts one. The target repo needs one of the supported frameworks (see [Supported test frameworks](#supported-test-frameworks)) with its dependencies installed; the app shows which framework it detected. Code lives in `src/ui/` (server, repo registry, `public/` front end in the same design as the landing page and the Morning Report). Its fonts ship in `src/ui/public/fonts/` under the SIL Open Font License, so the app loads nothing from other sites and works offline.
+Paste a public https git URL (cloned into `.nightshift/repos/`) or a local path, pick *Find only*, *Full hunt* or *Overnight shift* (with its length and the minutes between cycles), and start. Runs are detached CLI processes, so closing the app or restarting the server never interrupts one. The target repo needs one of the supported frameworks (see [Supported test frameworks](#supported-test-frameworks)) with its dependencies installed; the app shows which framework it detected. Code lives in `src/ui/`: the server, the repo registry and the `public/` front end (`app.js` for the live parts, `site.js` and `site/` for the story sections). Its fonts ship in `src/ui/public/fonts/` under the SIL Open Font License, and GSAP and Lenis ship in `src/ui/public/vendor/`, so the app loads nothing from other sites and works offline.
+
+- The story numbers, dots and bars come from `src/ui/public/data/run.json`, which `npm run ui:data` rebuilds from the run folder and log of `a1-check`. The one invented piece is the timeout diff the anti-cheat gate turns back: it is marked as an example, and its message is what `checkDiffRules` really returns for that diff.
+- `/report/` serves `src/ui/public/report/index.html`, a copy of `reports/a1-check.html`, and `public/img/report.webp` is a picture of its front page. Copy both again after re-rendering that report.
+- `node src/ui/hills.mjs` redraws the hills artwork (`public/img/hills.svg`).
 
 ### CLI commands
 
@@ -210,25 +214,8 @@ src/
 demo-repo/      Fixture repo with 7 deliberately flaky tests + 23 healthy tests
 examples/       One small planted-flaky repo per other framework: jest-demo, pytest-demo, go-demo, maven-demo
 docs/           Demo answer key (isolated from agents) and crash-resume evidence
-landing/        Standalone landing page (Vite, Tailwind CSS v4, GSAP), drawn from run a1-check
 runs/ reports/  Append-only JSONL run logs and history.json (committed as hackathon evidence), and generated Morning Reports
 ```
-
-## Landing page
-
-`landing/` is a standalone site built with Vite (Tailwind CSS v4, GSAP and Lenis for the scroll story), deployed on Vercel from that folder:
-
-```bash
-cd landing
-npm install
-npm run dev       # http://localhost:5173 with live reload
-npm run preview   # builds to landing/dist and serves http://localhost:4173
-npm run data      # re-reads run a1-check and rewrites src/data/run.json
-```
-
-- Every number, dot, bar and quote comes from one real run, `a1-check`: `npm run data` reads its run folder and log into `src/data/run.json`, and the page draws from that file. The one invented piece is the timeout diff the anti-cheat gate turns back: it is marked "Example", and its message is what `checkDiffRules` really returns for that diff.
-- The hero building and its windows are drawn in code (`src/tower.js`, an isometric projection), one window per test in the demo repo.
-- `landing/public/report/index.html` is a copy of `reports/a1-check.html`, served at `/report/`, and `public/img/report.webp` is a picture of its front page. Copy both again after re-rendering that report.
 
 ## AI tools used
 

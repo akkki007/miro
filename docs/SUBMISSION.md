@@ -47,7 +47,7 @@ _Last updated: Dec 22 (IST), after the green `main` and the first real hunts._
 
 | Field | Status | Notes |
 |---|---|---|
-| Link to the morning report | 🟡 | Reports are generated per run (`reports/<id>.html`). Use the one from the 6h shift. It already has a "what went wrong" section: keep it honest. Link must be reachable, so commit it |
+| Link to the morning report | 🟡 | Reports are generated per run (`reports/<id>.html`). Use the one from the 6h shift. It already has a "what went wrong" section: keep it honest. Link must be reachable, so commit it. The Vercel landing site (`landing/`) was removed on Dec 22: the web app is now the only site, so link the committed report file on GitHub instead |
 
 ### Part 3: Feedback (both required)
 
@@ -91,6 +91,7 @@ Honest notes from what we actually saw. Add the team's own experience before sen
 
 ## Change log
 
+- Dec 22 evening IST: the landing page was merged into the web app (`npm run ui`); `landing/` and its Vercel site removed.
 - Dec 22 14:02 IST: `overnight-2` started (7 h, Tirion fixer, pid 13100).
 - Dec 22 midday IST: `overnight-1` found dead (Windows Update restart at 06:37 IST). Plan: harden the Tirion fixer, test it, then start `overnight-2` with `--fixer tirion`.
 - Dec 22 02:14 IST: 7h shift `overnight-1` started in `miro-shift`.

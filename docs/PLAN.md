@@ -32,7 +32,7 @@ Already built, so do not rebuild:
 - Checkpointed 200x verifier: `src/verifier/verify.ts`
 - Idempotent PRs, markdown + HTML report: `src/reporter/`
 - End-to-end Omega workflow: `src/workflow/nightshift.ts`
-- Web app: `src/ui/` (server, repo registry, `public/` front end in the landing page's style)
+- Web app: `src/ui/` (server, repo registry, `public/` front end; the only site, it also tells the story from run a1-check)
 
 **Not proven yet:** a live run against a real model (the key in `.env` returns 401) and the real Tirion CLI (not installed here; only a stub test exists).
 
@@ -42,7 +42,7 @@ Already built, so do not rebuild:
 - Node 22.18+, TypeScript run directly by Node (no build step). `npm run typecheck` and `npm test` must stay green.
 - **Every PR must pass the SonarQube gate** (new-code reliability, security and maintainability ratings A, duplication under 3%, hotspots reviewed). Do not change the gate or weaken `sonar-project.properties`. Past findings to avoid: request or CLI values reaching `fs` paths, unawaited promises, ambiguous regex alternation, bare `"git"`/`"gh"` in `execFile` (use `GIT`/`GH` from `src/tools/binaries.ts`).
 - Anything that touches run state must stay **idempotent and resumable**: write with `writeJsonAtomic`, never redo finished work after a resume.
-- UI work reuses the design tokens in `src/ui/public/app.css` and `landing/src/input.css`. Render model or test text with `textContent`/escaping, never `innerHTML`.
+- UI work reuses the design tokens in `src/ui/public/app.css`. Render model or test text with `textContent`/escaping, never `innerHTML`.
 - Do not commit `.env` or secrets. Add unit tests with each feature, in the style of the existing `*.test.ts` files.
 
 ## Phase A — Eligibility blockers (people, not code)

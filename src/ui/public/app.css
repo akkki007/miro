@@ -1,5 +1,5 @@
 /*
-  miro app, blue hour. Same system as the landing page (landing/src/style.css): a light paper page,
+  miro app, blue hour: a light paper page,
   deep navy for anything that acts, blue hills under the hero and the footer.
   Type: SF Pro on Apple devices and Inter (shipped in /fonts) everywhere else, for text and headings, an italic Newsreader accent, IBM Plex Mono for ids.
   The fonts ship in /fonts, so the app also works offline.
@@ -72,7 +72,7 @@
   color-scheme: light;
 }
 
-/* A small reset: the landing page relied on Tailwind's preflight for this. */
+/* A small reset. */
 *,
 *::before,
 *::after {
@@ -3407,7 +3407,7 @@ pre.report {
 }
 
 
-/* ---------- The app inside the landing layout ---------- */
+/* ---------- Live app parts inside the page layout ---------- */
 .hero .ready {
   margin-bottom: 22px;
 }
