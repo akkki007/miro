@@ -7,6 +7,7 @@
 import { existsSync } from "node:fs";
 import { readJson, writeJsonAtomic } from "../runner/runState.ts";
 import type { Logger } from "../tools/log.ts";
+import { checkPublicUrl } from "../voice/config.ts";
 
 export type CallFetchFn = (
   url: string,
@@ -24,11 +25,21 @@ export interface CallConfig {
   voice?: string;
   fetchFn?: CallFetchFn;
   timeoutMs?: number;
+  /**
+   * The voice server's public https address (NIGHTSHIFT_VOICE_PUBLIC_URL). When it answers its
+   * health check, the call is two-way (Twilio asks the server what to say); otherwise the call
+   * reads the one-way briefing, so a tunnel that is down never breaks the morning call.
+   */
+  voiceUrl?: string;
+  /** Checks the voice server through the tunnel (default: GET <voiceUrl>/voice/health, 3 s). */
+  healthFn?: (url: string) => Promise<boolean>;
 }
 
 export interface CallState {
   state: "dialing" | "placed" | "failed";
   at: string;
+  /** "two-way": Twilio asks the voice server; "one-way": the briefing is read and the call ends. */
+  mode?: "two-way" | "one-way";
   /** Twilio's id for the call (not a secret). */
   callSid?: string;
   status?: number;
@@ -51,7 +62,24 @@ export function callConfigFromEnv(procEnv: NodeJS.ProcessEnv): CallConfig {
   const from = get("TWILIO_FROM");
   const to = get("NIGHTSHIFT_CALL_TO");
   if (!accountSid || !authToken || !from || !to) return {};
-  return { accountSid, authToken, from, to, voice: get("NIGHTSHIFT_CALL_VOICE") ?? DEFAULT_VOICE };
+  let voiceUrl: string | undefined;
+  try {
+    const raw = get("NIGHTSHIFT_VOICE_PUBLIC_URL");
+    voiceUrl = raw ? checkPublicUrl(raw) : undefined;
+  } catch {
+    // A malformed URL keeps the call one-way; `nightshift doctor` says what is wrong with it.
+  }
+  return { accountSid, authToken, from, to, voice: get("NIGHTSHIFT_CALL_VOICE") ?? DEFAULT_VOICE, ...(voiceUrl ? { voiceUrl } : {}) };
+}
+
+/** True when the voice server answers through its public address. Never throws. */
+export async function voiceServerUp(url: string): Promise<boolean> {
+  try {
+    const res = await fetch(url, { method: "GET", signal: AbortSignal.timeout(3_000) });
+    return res.ok && (await res.text()).trim() === "ok";
+  } catch {
+    return false;
+  }
 }
 
 /** True when every setting the call needs is present. */
@@ -133,9 +161,18 @@ export async function placeCallOnce(opts: {
     return fail((err as Error).message);
   }
 
-  const body = new URLSearchParams({ To: config.to, From: config.from, Twiml: opts.twiml() }).toString();
-  writeJsonAtomic(opts.statePath, { state: "dialing", at: now().toISOString() } satisfies CallState);
-  opts.log.append({ type: "call.dialing", runId: opts.runId });
+  // Two-way when the voice server answers through its tunnel; else the one-way briefing.
+  let answerUrl: string | undefined;
+  if (config.voiceUrl) {
+    if (await (config.healthFn ?? voiceServerUp)(`${config.voiceUrl}/voice/health`)) answerUrl = `${config.voiceUrl}/voice/answer`;
+    else opts.log.append({ type: "call.voice_unreachable", runId: opts.runId, note: "voice server did not answer; placing the one-way call" });
+  }
+  const mode = answerUrl ? "two-way" : "one-way";
+  const body = new URLSearchParams(
+    answerUrl ? { To: config.to, From: config.from, Url: answerUrl, Method: "POST" } : { To: config.to, From: config.from, Twiml: opts.twiml() },
+  ).toString();
+  writeJsonAtomic(opts.statePath, { state: "dialing", at: now().toISOString(), mode } satisfies CallState);
+  opts.log.append({ type: "call.dialing", runId: opts.runId, mode });
   const fetchFn: CallFetchFn = config.fetchFn ?? ((u, init) => fetch(u, init));
   try {
     const res = await fetchFn(`${TWILIO_API}/Accounts/${config.accountSid}/Calls.json`, {
@@ -152,9 +189,9 @@ export async function placeCallOnce(opts: {
     } catch {
       // Placed, but Twilio's answer could not be read: the call still went out.
     }
-    const placed: CallState = { state: "placed", at: now().toISOString(), status: res.status, ...(callSid ? { callSid } : {}) };
+    const placed: CallState = { state: "placed", at: now().toISOString(), mode, status: res.status, ...(callSid ? { callSid } : {}) };
     writeJsonAtomic(opts.statePath, placed);
-    opts.log.append({ type: "call.placed", runId: opts.runId, status: res.status, ...(callSid ? { callSid } : {}) });
+    opts.log.append({ type: "call.placed", runId: opts.runId, mode, status: res.status, ...(callSid ? { callSid } : {}) });
     return placed;
   } catch (err) {
     return fail(err instanceof Error ? err.message : String(err));

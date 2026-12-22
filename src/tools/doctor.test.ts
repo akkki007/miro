@@ -114,5 +114,29 @@ describe("nightshift doctor", () => {
       expect(output).not.toContain("twilio-secret");
       expect(output).not.toContain("+919876543210");
     });
+
+    test("the two-way call is optional, checks its settings offline, and its health through the tunnel online", async () => {
+      const check = async (e: NodeJS.ProcessEnv) => (await runDoctor(opts({ env: e }))).find((c) => c.name === "Two-way call");
+      expect(await check(call)).toMatchObject({ status: "ok", detail: expect.stringContaining("off; calls are one-way") });
+      expect(await check({ ...call, NIGHTSHIFT_VOICE_PUBLIC_URL: "http://abc.trycloudflare.com" })).toMatchObject({ status: "warn", detail: expect.stringContaining("https") });
+      expect(await check({ ...call, NIGHTSHIFT_VOICE_PUBLIC_URL: "https://abc.trycloudflare.com", NIGHTSHIFT_CALL_PIN: "12" })).toMatchObject({ status: "warn", detail: expect.stringContaining("4 to 8 digits") });
+      const on = { ...call, NIGHTSHIFT_VOICE_PUBLIC_URL: "https://abc.trycloudflare.com/", NIGHTSHIFT_CALL_PIN: "4321" };
+      const offline = await check(on);
+      expect(offline).toMatchObject({ status: "ok", detail: expect.stringContaining("approve by phone on") });
+      expect(offline?.detail).not.toContain("4321");
+
+      const fetchWith = (health: () => Response) => (async (input: string | URL | Request) => {
+        const url = String(input);
+        if (url.endsWith("/voice/health")) return health();
+        if (url.includes("/v1/models/")) return new Response(null, { status: 200 });
+        if (url.endsWith(`${sid}.json`)) return Response.json({ type: "Full" });
+        return Response.json({ incoming_phone_numbers: [{}] });
+      }) as typeof fetch;
+      const reach = async (health: () => Response) => (await runDoctor(opts({ env: on, online: true, fetchFn: fetchWith(health) }))).find((c) => c.name === "Voice server");
+      expect(await reach(() => new Response("ok"))).toMatchObject({ status: "ok" });
+      expect(await reach(() => new Response("bad gateway", { status: 502 }))).toMatchObject({ status: "warn", detail: expect.stringContaining("HTTP 502") });
+      expect(await reach(() => { throw new Error("down"); })).toMatchObject({ status: "warn", detail: expect.stringContaining("not reachable") });
+      expect((await runDoctor(opts({ env: call, online: true, fetchFn: fetchWith(() => new Response("ok")) }))).some((c) => c.name === "Voice server")).toBe(false);
+    });
   });
 });

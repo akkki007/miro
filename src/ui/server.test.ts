@@ -141,6 +141,31 @@ describe("Miro app server", () => {
     expect((await call(`/api/runs/${run.runId}`)).json.groups).toEqual([{ groupId: "g-1", lead: "t::a", members: ["t::a", "t::b"] }]);
   });
 
+  test("a hunt waiting at the approval gate can be approved from the app, once", async () => {
+    const spawned: string[][] = [];
+    const { call, root } = await start(spawned);
+    const repo = (await call("/api/repos", "POST", { source: makeRepo() })).json;
+    const run = (await call(`/api/repos/${repo.id}/runs`, "POST", { mode: "hunt", reruns: 20 })).json;
+    expect(run.approval).toBeNull();
+    expect((await call(`/api/runs/${run.runId}/approve`, "POST")).status).toBe(409);
+
+    const runDir = join(root, ".nightshift", "runs", run.runId);
+    mkdirSync(runDir, { recursive: true });
+    writeFileSync(join(runDir, "pipeline-checkpoint.json"), JSON.stringify({ savedAt: "x", workflowRunId: "w", checkpoint: { phase: "waiting", nextNodeIds: ["human_approval"] } }));
+    expect((await call(`/api/runs/${run.runId}`)).json.approval).toEqual({ waiting: true });
+
+    expect(await call(`/api/runs/${run.runId}/approve`, "POST")).toMatchObject({ status: 200, json: { ok: true } });
+    const args = spawned.at(-1) ?? [];
+    expect(args.slice(0, 4)).toEqual(["approve", run.runId, "--via", "web"]);
+    expect(args[4]).toBe("--by");
+    expect(args[5]).toBeTruthy();
+
+    writeFileSync(join(runDir, "approval.json"), JSON.stringify({ decision: "approved", by: "Kamran", via: "web", at: "2026-12-23T07:04:00Z", state: "done" }));
+    expect((await call(`/api/runs/${run.runId}`)).json.approval.sentence).toBe("Approved by Kamran in the web app at 07:04 UTC.");
+    expect((await call(`/api/runs/${run.runId}/approve`, "POST")).status).toBe(409);
+    expect(spawned.filter((a) => a[0] === "approve")).toHaveLength(1);
+  });
+
   test("run view ranks offenders and estimates the cost of flakiness from the detection summary", async () => {
     const { call, root } = await start();
     const repo = (await call("/api/repos", "POST", { source: makeRepo() })).json;

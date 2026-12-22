@@ -37,7 +37,7 @@ export interface PrRecord {
 
 export type GhRunner = (args: string[], cwd: string) => string;
 
-const defaultGh: GhRunner = (args, cwd) =>
+export const defaultGh: GhRunner = (args, cwd) =>
   execFileSync(GH, args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 
 const pct = (rate: number) => `${(rate * 100).toFixed(rate < 0.1 ? 1 : 0)}%`;

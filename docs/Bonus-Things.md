@@ -17,10 +17,20 @@ the pull-the-plug test and the demo video. If time runs short, stop at a cut lin
 | 1.2 Twilio client | ✅ `src/reporter/phoneCall.ts` (+ tests, fake Twilio in `src/reporter/testHelpers.ts`) |
 | 1.3 Omega step + Caller role | ✅ `call_owner` in the hunt, `call_shift_owner` in the shift; one call across a resume (workflow test) |
 | 1.4 `nightshift call`, `--no-call`, doctor, docs | ✅ except the "📞 call placed" line in the report: the report is written *before* the call step, so it can't know yet. Skipped on purpose |
-| 1.5 Real phone test | ⬜ needs the Twilio number and verified caller ID (run `nightshift doctor --online`) |
+| 1.5 Real phone test | ⬜ needs the Twilio number and verified caller ID; step-by-step in [Morning-Call-Setup.md](Morning-Call-Setup.md) |
+| 2.0 Voice server + public URL | ✅ `src/voice/server.ts`, `npm run voice` (127.0.0.1:4175, only `/voice/*`); every request needs a valid Twilio signature and a CallSid Miro placed. The call is two-way only when `<public URL>/voice/health` answers, else one-way as before. Doctor checks the settings, and the tunnel with `--online` |
+| 2.1 Keypad menu | ✅ 1 repeat · 2 SMS · 3 question · 9 approve; per-call state in `runs/<id>/voice/<CallSid>.json` |
+| 2.2 Report link by SMS | ✅ `src/voice/sms.ts`, once per run (`sms.json` before sending), only an https link (`NIGHTSHIFT_REPORT_BASE_URL`) |
+| 2.3 Questions by voice | ✅ `src/voice/answer.ts`: Twilio speech (`en-IN`) → an Omega agent with **no tools** that sees only the run's files; 8 s limit, 8 questions a call |
+| 2.4 Tests and hardening | ✅ 14 server tests with signed fake Twilio requests (bad/missing signature, unknown call, form-only, 16 KB cap, every key, the PIN lock, slow and failing approvals, a real phone approval through the Omega gate), plus signature (Twilio's own test vector), config, SMS and answer tests. PIN and token never logged |
+| 2.5 A better voice | ⬜ stretch, not started |
 | I3.1 Briefing audio | ✅ `src/reporter/briefingAudio.ts`; Omega steps `briefing_audio` (hunt) and `shift_briefing_audio` (shift) run *before* the report, so the report can show the player |
 | I3.2 Player in the report | ✅ player + transcript under the headline (hunt and shift reports). Copy to the landing page's `/report/` is still a manual step |
 | I3 real audio | ⬜ set `NIGHTSHIFT_BRIEFING_AUDIO=1` and run a hunt |
+| I1.1 `approve` command | ✅ `approveNightShift` in `src/workflow/nightshift.ts` + `nightshift approve`. PRs get a **comment** only (no label: a label must exist in the repo first). Rejection needs `--reason` (Omega requires it) |
+| I1.2 Approve by phone | ✅ key 9 → PIN (3 wrong tries lock it for the call) → "press 1" → `approveNightShift(..., { via: "phone" })`. Only for a hunt waiting at the gate; a shift says to use the app. A slow approval keeps going after the call ends |
+| I1.3 Web app button | ✅ "Approve fixes" on a waiting hunt (with a confirm dialog) runs `nightshift approve --via web`; after a decision the page shows who decided |
+| Real two-way test | ⬜ by a friend, following [Morning-Call-Setup.md](Morning-Call-Setup.md) |
 
 Built by Claude Code, not Tirion (the team's choice); the README's "AI tools used" section says so.
 

@@ -6,6 +6,7 @@
 //   node src/cli.ts status [<run-id>]
 //   node src/cli.ts report [<run-id>]
 //   node src/cli.ts call   [<run-id>] [--again]
+//   node src/cli.ts approve [<run-id>] [--by <name>] [--reject --reason <why>]
 // Shared options: --state-dir <dir> (default .nightshift), --log-dir <dir> (default runs), --reports-dir <dir> (default reports)
 import { existsSync, readdirSync } from "node:fs";
 import { basename, join } from "node:path";
@@ -27,7 +28,9 @@ import { alertConfigFromEnv } from "./reporter/webhook.ts";
 import { callConfigFromEnv } from "./reporter/phoneCall.ts";
 import { briefingAudioConfigFromEnv } from "./reporter/briefingAudio.ts";
 import { callNow } from "./workflow/callNow.ts";
-import { resumeNightShift, startNightShift, type NightShiftResult } from "./workflow/nightshift.ts";
+import { approveNightShift, resumeNightShift, startNightShift, type NightShiftResult } from "./workflow/nightshift.ts";
+import { approvalSentence } from "./reporter/morningReport.ts";
+import { userInfo } from "node:os";
 import { isShift, loadCycles, parseInterval, resumeShift, startShift, type ShiftResult } from "./workflow/shift.ts";
 import config from "../nightshift.config.ts";
 
@@ -41,6 +44,9 @@ const USAGE = `Night Shift: finds, fixes, verifies and gate-checks flaky tests o
   nightshift resume [<run-id>] [--force]
   nightshift status [<run-id>]
   nightshift report [<run-id>]
+  nightshift approve [<run-id>] [--by <name>] [--reject --reason <why>]
+                    Answer a hunt's human approval gate so the run can finish. Approving marks the fixes
+                    approved and comments on their PRs; it never merges anything. Decided once per run.
   nightshift call   [<run-id>] [--again]
                     Phone the owner now with the run's spoken briefing (the Morning Call). Once per run;
                     --again calls a run that was already called.
@@ -153,6 +159,10 @@ async function main(argv: string[]): Promise<number> {
       online: { type: "boolean", default: false },
       again: { type: "boolean", default: false },
       "no-call": { type: "boolean", default: false },
+      reject: { type: "boolean", default: false },
+      by: { type: "string" },
+      reason: { type: "string" },
+      via: { type: "string" },
       help: { type: "boolean", short: "h", default: false },
     },
   });
@@ -330,6 +340,20 @@ async function main(argv: string[]): Promise<number> {
       if (!existsSync(paths.summary)) throw new Error(`Run "${runId}" has no report yet. Check it with: nightshift status ${runId}`);
       printReport(readJson<DetectionSummary>(paths.summary));
       return 0;
+    }
+    case "approve": {
+      const runId = pickRun();
+      if (isShift(stateDir, runId)) throw new Error(`"${runId}" is a shift; shifts have no approval gate. Approve one of its hunts instead.`);
+      const result = await approveNightShift(
+        runId,
+        { stateDir, logDir: values["log-dir"], reportsDir, force: values.force },
+        { approved: !values.reject, by: values.by ?? userInfo().username, via: values.via === "web" ? "web" : "cli", ...(values.reason ? { reason: values.reason } : {}) },
+      );
+      if (result.status === "already_decided") {
+        console.log(`Run ${runId} was already decided: ${approvalSentence(result.approval)}`);
+        return 0;
+      }
+      return printPipelineResult(result);
     }
     case "call": {
       const runId = pickRun();

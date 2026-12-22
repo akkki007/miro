@@ -41,6 +41,8 @@ and **SonarQube Cloud** ([project overview](https://sonarcloud.io/project/overvi
 | Shift keeps the machine awake (Windows power request, `caffeinate`, `systemd-inhibit`) and lets it sleep again when the shift ends or its process dies; `NIGHTSHIFT_KEEP_AWAKE=0` turns it off | Done, unit tested; on Windows also with the real helper |
 | The Morning Call: a Caller agent (new Omega step after the alert) phones the owner with Twilio and reads a spoken briefing built from the run's files, bad news first. Once per hunt or shift, even across a resume that re-runs every step (`call.json` is written before Twilio is asked to dial); the auth token and phone numbers never reach a log. `nightshift call [<run-id>] [--again]` places it by hand; `--no-call` turns it off for one run; `nightshift doctor --online` checks the Twilio account, number and verified caller without calling | Done, unit + workflow tested with a fake Twilio (one call across a resume, a failing call never fails the run); real phone test pending |
 | A Morning Report you can listen to: with `NIGHTSHIFT_BRIEFING_AUDIO=1`, an Omega `briefing_audio` step (before the report) speaks the same briefing into `reports/<run>.mp3` with OpenAI text-to-speech, and the HTML report (hunt and shift) shows a player and the transcript under the headline. The audio sits next to the report, so the page still loads nothing from other sites. Made once per run (a resume reuses the file); a failure never fails the run, and a missing file drops the player | Done, unit + workflow tested with a fake speech API; real audio pending |
+| Answering the approval gate: `nightshift approve [<run-id>] [--by <name>] [--reject --reason <why>]` continues a hunt that waits at the Omega `human_approval` step with the decision in `metadata.workflowApprovals`. The decision is written to `approval.json` before the run continues, so it is made once (a second one reports the first); it is not counted as a crash resume and re-runs none of the night's work. The Morning Report is rewritten to say who decided, how and when; on approval each opened PR gets a comment. Nothing is ever merged. One shared function, ready for the phone and the web app | Done, workflow tested (approve, reject with and without a reason, a second decision, a run that does not wait, PR comments) |
+| The two-way Morning Call: with `NIGHTSHIFT_VOICE_PUBLIC_URL` set and `npm run voice` running behind a tunnel, the call has a keypad menu: 1 repeat, 2 text me the report link, 3 ask a question out loud (an Omega agent with no tools answers only from the run's own files, in 8 s or less), 9 approve the fixes with a PIN and a confirm key. The voice server listens on 127.0.0.1, answers only Twilio-signed requests for calls Miro placed, and falls back to the one-way call when it is not reachable. The web app has an "Approve fixes" button on a waiting hunt. Phone, web and CLI share one decision path, recorded once. Setup and test guide: [docs/Morning-Call-Setup.md](docs/Morning-Call-Setup.md) | Done, tested with signed fake Twilio requests (signature, unknown call, every key, PIN lock, a real approval by phone through the Omega gate) and the web route; real phone test pending |
 
 ## How it works
 
@@ -68,6 +70,15 @@ shift) that records the attempt in `call.json` before asking Twilio to dial, so 
 resume never ring the phone twice. A failed call never fails the run. Set it up in `.env` (see
 `.env.example`), check it with `nightshift doctor --online` (read-only, no call is placed), and
 try it on a finished run with `nightshift call`.
+
+With the voice server running (`npm run voice`, behind a cloudflared or ngrok tunnel) the call
+becomes two-way. After the briefing you can press 1 to hear it again, 2 to get the report link by
+text, 3 to ask a question out loud, or 9 to approve the fixes with your PIN. Questions are
+answered by an Omega agent that has no tools and sees only that run's files; anything else gets
+"I don't have that in last night's log". Approving by phone, in the web app (*Approve fixes*) or
+with `nightshift approve` all go through the same Omega approval gate, once, and never merge.
+Every request must carry a valid Twilio signature and belong to a call Miro placed. If the voice
+server can't be reached, the call stays one-way. Setup: [docs/Morning-Call-Setup.md](docs/Morning-Call-Setup.md).
 
 ### Anti-Cheat Review Gate
 Miro rejects fixes that hide flakiness instead of solving it:
@@ -157,6 +168,12 @@ npm run nightshift -- report [<run-id>]
 # The Morning Call: phone the owner now with a finished run's spoken briefing
 # (once per run; --again calls a run that was already called)
 npm run nightshift -- call [<run-id>] [--again]
+# Answer a hunt's human approval gate so the run can finish (once per run; never merges).
+# Approving comments on each opened PR; rejecting needs a reason. --by defaults to your login name.
+npm run nightshift -- approve [<run-id>] [--by <name>] [--reject --reason "<why>"]
+# The two-way call: keypad menu, questions and approve by phone (see docs/Morning-Call-Setup.md).
+# Expose only this server: cloudflared tunnel --url http://127.0.0.1:4175
+npm run voice
 ```
 
 ### Pull the plug (crash-resume)
@@ -244,9 +261,9 @@ The hackathon asks every team to list the AI tools it used. This is the full lis
 | **Omega** (Future AGI) | Runs the agents. The whole pipeline is an Omega workflow with a checkpoint per step, which is what makes crash-resume work. |
 | **SonarQube Cloud** (Sonar) | Scans every push and PR in CI. At runtime, open Sonar issues go into the agents' prompts, and the quality gate is the third check on every fix. |
 | **OpenAI models** (`NIGHTSHIFT_FIXER_MODEL`, `NIGHTSHIFT_REVIEWER_MODEL`) | The Detective, the Fixer (when Tirion is not used) and the Semantic Intent Reviewer. Spend is capped by `budgetUsd`. |
-| **Claude Code** (Anthropic) | Used as an assistant for code review, debugging CI failures, tests and documentation. It also wrote the Morning Call (`src/reporter/voiceBriefing.ts`, `src/reporter/phoneCall.ts`, `src/workflow/callNow.ts`, the `call_owner` / `call_shift_owner` steps and the doctor checks) and the listenable report (`src/reporter/briefingAudio.ts`, the `briefing_audio` steps and the report's player), reviewed by a human. |
+| **Claude Code** (Anthropic) | Used as an assistant for code review, debugging CI failures, tests and documentation. It also wrote the Morning Call (`src/reporter/voiceBriefing.ts`, `src/reporter/phoneCall.ts`, `src/workflow/callNow.ts`, the `call_owner` / `call_shift_owner` steps and the doctor checks) the listenable report (`src/reporter/briefingAudio.ts`, the `briefing_audio` steps and the report's player) `nightshift approve` (`approveNightShift`), and the two-way call (`src/voice/`: the signed voice server, keypad menu, SMS, voice questions, approve by phone) with the web app's Approve button, reviewed by a human. |
 | **OpenAI text-to-speech** | Speaks the briefing for the report's player (optional, `NIGHTSHIFT_BRIEFING_AUDIO=1`). |
-| **Twilio** | Places the Morning Call (REST API, called with `fetch`; no SDK). |
+| **Twilio** | Places the Morning Call and texts the report link (REST API, called with `fetch`; no SDK); speech recognition for questions on the call. |
 
 Nothing in this repository was merged without a human reviewing it, and the product itself never merges a fix on its own: every fix waits at the Omega human approval gate.
 

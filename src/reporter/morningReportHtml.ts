@@ -1,6 +1,6 @@
 import { AGENT_ROLES, handoffLanes, type HandoffLane } from "../tools/handoff.ts";
 import { diffHtml } from "./diffView.ts";
-import { handledText, impactFigures, type AttemptOutcome, type MorningReportInput, type TestFixOutcome } from "./morningReport.ts";
+import { approvalSentence, handledText, impactFigures, type AttemptOutcome, type MorningReportInput, type TestFixOutcome } from "./morningReport.ts";
 import {
   clockTag,
   counted,
@@ -258,7 +258,11 @@ function reviewSection(m: Model): SectionParts {
   const needsRows = m.problems.map(
     (o) => `<li><span></span><div>${testLabel(o.testId)}</div><p class="needs">${stateIcon(STATE[o.status].tone)} Still flaky: <a href="#needs">what was tried, and where to start</a>.</p></li>`,
   );
-  const approval = m.input.awaitingApproval === false ? "Run completed." : "Waiting for your approval.";
+  const approval = m.input.approval
+    ? `${esc(approvalSentence(m.input.approval))} Merging stays with you.`
+    : m.input.awaitingApproval === false
+      ? "Run completed."
+      : "Waiting for your approval.";
   const calm = `<p class="calm">${icon("check")}<span><b>Nothing was merged.</b> ${approval} Every change was made in an isolated copy of your repo, so your working tree has 0 edits.</span></p>`;
   const progress = rows.length ? `<div class="progress"><span class="bar"><i data-reviewed-bar></i></span><span data-reviewed>0 of ${rows.length} reviewed</span></div>` : "";
   const n = rows.length;

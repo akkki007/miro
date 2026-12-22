@@ -2750,6 +2750,11 @@ svg.tower.idle .body {
   align-items: center;
   gap: 8px;
 }
+.approved-note {
+  align-self: center;
+  font-size: 13px;
+  color: var(--ink-2);
+}
 .notes {
   display: grid;
   gap: 6px;

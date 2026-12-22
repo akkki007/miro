@@ -27,12 +27,14 @@ import { evaluateGate } from "../gatekeeper/gate.ts";
 import type { SonarGateOptions } from "../gatekeeper/sonarGate.ts";
 import { fetchSonarIssues, formatSonarIssues } from "../gatekeeper/sonarIssues.ts";
 import {
+  approvalSentence,
   writeMorningReport,
+  type ApprovalRecord,
   type AttemptOutcome,
   type MorningReportInput,
   type TestFixOutcome,
 } from "../reporter/morningReport.ts";
-import { openIdempotentPr, type GhRunner } from "../reporter/pr.ts";
+import { defaultGh, openIdempotentPr, type GhRunner } from "../reporter/pr.ts";
 import type { RunTestsFn } from "../runner/batch.ts";
 import { resumeDetection, startDetection, type DetectionSummary } from "../runner/detect.ts";
 import {
@@ -49,7 +51,7 @@ import { groupFlaky, type FlakyGroup } from "../tools/fingerprint.ts";
 import { SOURCE_MARKER } from "../tools/runners.ts";
 import { createHandoffLogger, createHandoffTrail, readHandoffs } from "../tools/handoff.ts";
 import { estimateImpact } from "../tools/impact.ts";
-import { createLogger } from "../tools/log.ts";
+import { createLogger, type Logger } from "../tools/log.ts";
 import { type AlertConfig, runAlertSummary, sendAlertOnce } from "../reporter/webhook.ts";
 import { callEnabled, DEFAULT_VOICE, placeCallOnce, type CallConfig } from "../reporter/phoneCall.ts";
 import { runBriefing, toTwiml } from "../reporter/voiceBriefing.ts";
@@ -137,7 +139,8 @@ export interface RegressionNote {
 
 export interface NightShiftResult {
   runId: string;
-  status: "awaiting_approval" | "succeeded" | "failed";
+  /** "rejected": a person rejected the fixes at the approval gate. */
+  status: "awaiting_approval" | "succeeded" | "rejected" | "failed";
   reportPath: string;
   logPath: string;
   fixed: number;
@@ -161,6 +164,9 @@ export interface NightShiftResult {
  *   Reporter   PR + outcomes/<n>.json + Morning Report
  *   Caller     phones the owner with a spoken briefing of the report (the Morning Call, optional)
  */
+/** The Omega approval step every hunt waits at; a decision is passed under this id. */
+const APPROVAL_STEP = "human_approval";
+
 export function nightshiftWorkflow(requireApproval = true): AgentWorkflow {
   const steps = [
     inputStep(),
@@ -173,7 +179,7 @@ export function nightshiftWorkflow(requireApproval = true): AgentWorkflow {
     toolStep("call", "call_owner", { arguments: { runId: "{{input.runId}}" } }),
     ...(requireApproval
       ? [
-          approvalStep("human_approval", {
+          approvalStep(APPROVAL_STEP, {
             required: true,
             reason: "Review Night Shift PRs and Morning Report before merging. Nothing is auto-merged.",
           }),
@@ -374,6 +380,8 @@ async function executePipeline(
   meta: NightShiftPipelineMeta,
   env: NightShiftEnv,
   isResume: boolean,
+  /** A decision for the human approval gate: the run continues past it (see `approveNightShift`). */
+  approval?: ApprovalRecord,
 ): Promise<NightShiftResult> {
   const now = env.now ?? (() => new Date());
   const paths = pipelinePaths(env.stateDir, meta.runId);
@@ -927,7 +935,13 @@ async function executePipeline(
       ...(env.regressions?.length ? { regressions: env.regressions } : {}),
     };
     const briefing = savedBriefing();
-    return briefing ? { ...reportInput, briefing } : reportInput;
+    const approvalFile = join(paths.dir, "approval.json");
+    const decided = existsSync(approvalFile) ? readJson<ApprovalRecord>(approvalFile) : undefined;
+    return {
+      ...reportInput,
+      ...(briefing ? { briefing } : {}),
+      ...(decided?.state === "done" ? { approval: decided, awaitingApproval: false } : {}),
+    };
   }
 
   /** The briefing the audio step spoke, when its file is still next to the report. */
@@ -972,6 +986,24 @@ async function executePipeline(
     onEvent,
   });
 
+  // The human's decision reaches Omega's approval step through the run metadata.
+  const runInput = {
+    input: { runId: meta.runId },
+    ...(approval
+      ? {
+          metadata: {
+            workflowApprovals: {
+              [APPROVAL_STEP]: {
+                approved: approval.decision === "approved",
+                approvedBy: approval.by,
+                ...(approval.reason ? { reason: approval.reason } : {}),
+              },
+            },
+          },
+        }
+      : {}),
+  };
+
   // If any outcome came from a transient error, resuming from the (post-remediation) checkpoint
   // would skip the retry, so re-enter the workflow instead: detect/remediate are idempotent.
   const hasRetryable =
@@ -982,7 +1014,8 @@ async function executePipeline(
     });
 
   const output =
-    isResume && !hasRetryable && existsSync(paths.pipelineCheckpoint)
+    // An approval always continues from the gate: it never re-runs the night's work.
+    isResume && (!hasRetryable || approval) && existsSync(paths.pipelineCheckpoint)
       ? await (async () => {
           const saved = readJson<SavedPipelineCheckpoint>(paths.pipelineCheckpoint);
           log.append({
@@ -991,12 +1024,12 @@ async function executePipeline(
             checkpointId: saved.checkpoint.id,
             superstep: saved.checkpoint.superstep,
           });
-          return runner.resume(workflow, { input: { runId: meta.runId } }, {
+          return runner.resume(workflow, runInput, {
             checkpoint: saved.checkpoint,
             runId: saved.workflowRunId,
           });
         })()
-      : await runner.run(workflow, { input: { runId: meta.runId } });
+      : await runner.run(workflow, runInput);
 
   const detection = existsSync(paths.summary) ? readJson<DetectionSummary>(paths.summary) : null;
   const outcomes: TestFixOutcome[] = detection
@@ -1010,9 +1043,26 @@ async function executePipeline(
   const rejected = outcomes.filter((o) => o.status === "rejected").length;
   const unresolved = outcomes.filter((o) => o.status === "unresolved").length;
 
+  // The decision did not take (the run still waits, or failed after an approval): forget it, so it can be made again.
+  const approvalTook = approval && (approval.decision === "rejected" ? output.status !== "waiting" : output.status === "succeeded");
+  if (approval && !approvalTook) {
+    rmSync(join(paths.dir, "approval.json"), { force: true });
+    log.append({ type: "approval.not_applied", runId: meta.runId, decision: approval.decision, runStatus: output.status });
+  }
   if (output.status === "waiting") {
     log.append({ type: "pipeline.awaiting_approval", runId: meta.runId, reportPath, fixed, rejected, unresolved });
     return { runId: meta.runId, status: "awaiting_approval", reportPath, logPath, fixed, rejected, unresolved };
+  }
+  if (approval && approvalTook) {
+    // The gate has its answer: record it, say so in the report, and tell each PR. Nothing is merged.
+    const decided: ApprovalRecord = { ...approval, state: "done" };
+    writeJsonAtomic(join(paths.dir, "approval.json"), decided);
+    log.append({ type: "approval.decided", runId: meta.runId, decision: decided.decision, by: decided.by, via: decided.via, ...(decided.reason ? { reason: decided.reason } : {}) });
+    writeMorningReport({ input: buildReportInput(), reportPath, repoDir: meta.config.repoDir, publishIssue: false, log });
+    if (decided.decision === "approved") commentOnPrs(outcomes, decided, meta.config.repoDir, env.ghFn, log, meta.runId);
+    const result = { runId: meta.runId, reportPath, logPath, fixed, rejected, unresolved };
+    if (decided.decision === "rejected") return { ...result, status: "rejected" };
+    if (output.status === "succeeded") return { ...result, status: "succeeded" };
   }
   if (output.status === "succeeded") {
     log.append({ type: "pipeline.done", runId: meta.runId, reportPath, fixed, rejected, unresolved });
@@ -1049,6 +1099,67 @@ export async function startNightShift(
     writeJsonAtomic(paths.pipelineMeta, meta);
     if (env.setLatest !== false) setLatestRun(env.stateDir, runId);
     return await executePipeline(meta, env, false);
+  } finally {
+    release();
+  }
+}
+
+/**
+ * After an approval, a short comment on each PR that was really opened (not a dry run): who approved,
+ * how and when. Never a merge. A failed comment is logged and does not undo the approval.
+ */
+export function commentOnPrs(outcomes: TestFixOutcome[], approval: ApprovalRecord, repoDir: string, ghFn: GhRunner | undefined, log: Logger, runId: string): void {
+  const prs = outcomes.flatMap((o) => (o.status === "fixed" && o.pr?.number && !o.pr.dryRun ? [o.pr.number] : []));
+  const body = `${approvalSentence(approval)} Approved at the Night Shift approval gate. Miro never merges: merging stays with you.`;
+  for (const number of new Set(prs)) {
+    try {
+      (ghFn ?? defaultGh)(["pr", "comment", String(number), "--body", body], repoDir);
+      log.append({ type: "approval.pr_commented", runId, pr: number });
+    } catch (err) {
+      log.append({ type: "approval.pr_comment_failed", runId, pr: number, error: err instanceof Error ? err.message : String(err) });
+    }
+  }
+}
+
+export type ApproveOutcome = NightShiftResult | { runId: string; status: "already_decided"; approval: ApprovalRecord };
+
+/**
+ * Answers the human approval gate of a hunt that is waiting at it, and lets the run finish.
+ * The decision is written to approval.json before the run continues, so it is made once:
+ * a second approve (from any channel) reports the first decision instead. Approving never merges.
+ */
+export async function approveNightShift(
+  runId: string,
+  env: NightShiftEnv,
+  decision: { approved: boolean; by: string; via: ApprovalRecord["via"]; reason?: string },
+): Promise<ApproveOutcome> {
+  const paths = pipelinePaths(env.stateDir, assertRunId(runId));
+  if (!existsSync(paths.pipelineMeta)) throw new Error(`No Night Shift hunt "${runId}" in ${env.stateDir}`);
+  const reason = decision.reason?.trim();
+  if (!decision.approved && !reason) throw new Error("A rejection needs a reason (--reason \"...\"): it is kept in the report and the log");
+  const by = decision.by.trim();
+  if (!by) throw new Error("Say who decides (--by <name>)");
+  const release = acquireLock(paths, env.force);
+  try {
+    const approvalFile = join(paths.dir, "approval.json");
+    if (existsSync(approvalFile)) return { runId, status: "already_decided", approval: readJson<ApprovalRecord>(approvalFile) };
+    const saved = existsSync(paths.pipelineCheckpoint) ? readJson<SavedPipelineCheckpoint>(paths.pipelineCheckpoint) : undefined;
+    if (saved?.checkpoint.phase !== "waiting" || !saved.checkpoint.nextNodeIds.includes(APPROVAL_STEP)) {
+      throw new Error(`Run "${runId}" is not waiting for approval (finish it first with: nightshift resume ${runId})`);
+    }
+    const record: ApprovalRecord = {
+      decision: decision.approved ? "approved" : "rejected",
+      by,
+      via: decision.via,
+      at: (env.now ?? (() => new Date()))().toISOString(),
+      ...(reason ? { reason } : {}),
+      state: "deciding",
+    };
+    writeJsonAtomic(approvalFile, record);
+    const meta = readJson<NightShiftPipelineMeta>(paths.pipelineMeta);
+    // Not a crash resume: the run continues on purpose, so `resumes` is left alone. No call or alert repeats:
+    // those steps finished before the gate, and Omega does not re-run finished steps.
+    return await executePipeline(meta, env, true, record);
   } finally {
     release();
   }

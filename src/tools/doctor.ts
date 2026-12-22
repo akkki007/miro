@@ -1,5 +1,6 @@
 import { callConfigFromEnv, callEnabled, checkAccountSid, checkPhoneNumber, twilioAuth, type CallConfig } from "../reporter/phoneCall.ts";
 import { GIT, GH, findExecutable } from "./binaries.ts";
+import { voiceConfigFromEnv } from "../voice/config.ts";
 
 export type DoctorCheck = { name: string; status: "ok" | "warn" | "fail"; detail: string };
 
@@ -61,6 +62,31 @@ function morningCallCheck(env: NodeJS.ProcessEnv): DoctorCheck {
   return { name, status: "ok", detail: `on: calls ${maskPhone(call.to)} from ${maskPhone(call.from)}, voice ${call.voice}` };
 }
 
+/** The two-way call (voice server) is optional on top of the Morning Call; a bad value is a warning. */
+function voiceCallCheck(env: NodeJS.ProcessEnv): DoctorCheck {
+  const name = "Two-way call";
+  try {
+    const voice = voiceConfigFromEnv(env);
+    if (!voice.publicUrl) return { name, status: "ok", detail: "off; calls are one-way (set NIGHTSHIFT_VOICE_PUBLIC_URL and run npm run voice for the keypad menu)" };
+    const pin = voice.pin ? "approve by phone on (PIN set)" : "approve by phone off (no NIGHTSHIFT_CALL_PIN)";
+    return { name, status: "ok", detail: `on: Twilio reaches ${voice.publicUrl}, voice server on port ${voice.port}; ${pin}` };
+  } catch (err) {
+    return { name, status: "warn", detail: (err as Error).message };
+  }
+}
+
+/** GETs <public URL>/voice/health through the tunnel, the same check a run makes before a two-way call. */
+async function voiceReachCheck(publicUrl: string, fetchFn: typeof fetch): Promise<DoctorCheck> {
+  const name = "Voice server";
+  try {
+    const res = await fetchFn(`${publicUrl}/voice/health`, { method: "GET", signal: AbortSignal.timeout(5_000) });
+    if (res.ok && (await res.text()).trim() === "ok") return { name, status: "ok", detail: "answered through the tunnel; calls will be two-way" };
+    return { name, status: "warn", detail: `the tunnel answered HTTP ${res.status}, not the voice server; calls fall back to one-way` };
+  } catch {
+    return { name, status: "warn", detail: "not reachable through NIGHTSHIFT_VOICE_PUBLIC_URL (is npm run voice and the tunnel running?); calls fall back to one-way" };
+  }
+}
+
 /** Asks Twilio (read-only, no call placed) whether the credentials work, the number is ours, and a trial may call the owner. */
 async function twilioAccessCheck(call: Required<Pick<CallConfig, "accountSid" | "authToken" | "from" | "to">>, fetchFn: typeof fetch): Promise<DoctorCheck> {
   const name = "Twilio access";
@@ -109,12 +135,18 @@ export async function runDoctor(opts: DoctorOptions = {}): Promise<DoctorCheck[]
     { name: "Model API key", status: usableKey ? "ok" : "fail", detail: usableKey ? "set" : "missing, empty, or still the .env.example placeholder" },
     { name: "SONAR_TOKEN", status: env.SONAR_TOKEN?.trim() ? "ok" : "warn", detail: env.SONAR_TOKEN?.trim() ? "set" : "not set; Sonar issues are not sent to agents and the Sonar gate is skipped" },
     toolchainCheck(env, find),
-    morningCallCheck(env),
   ];
+  const callCheck = morningCallCheck(env);
+  const voiceCheck = voiceCallCheck(env);
+  checks.push(callCheck, voiceCheck);
 
   if (opts.online) {
     const call = callConfigFromEnv(env);
-    if (callEnabled(call) && checks.at(-1)?.status === "ok") checks.push(await twilioAccessCheck(call, opts.fetchFn ?? fetch));
+    if (callEnabled(call) && callCheck.status === "ok") {
+      checks.push(await twilioAccessCheck(call, opts.fetchFn ?? fetch));
+      const publicUrl = voiceCheck.status === "ok" ? voiceConfigFromEnv(env).publicUrl : undefined;
+      if (publicUrl) checks.push(await voiceReachCheck(publicUrl, opts.fetchFn ?? fetch));
+    }
     if (!usableKey) {
       checks.push({ name: "Model API access", status: "warn", detail: "not checked because no usable model API key is set" });
     } else {
