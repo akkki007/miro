@@ -1,17 +1,15 @@
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join, relative, resolve, sep } from "node:path";
 import { tool, type ToolDefinition } from "@future-agi/omega-core";
+import { DEPENDENCY_FILES } from "../gatekeeper/diffRules.ts";
 
 const MAX_READ_BYTES = 16_384;
-const SKIP_DIRS = new Set(["node_modules", ".git", "dist", "coverage", ".nightshift"]);
-const FORBIDDEN_WRITE_BASENAMES = new Set([
-  "package.json",
-  "package-lock.json",
-  "yarn.lock",
-  "pnpm-lock.yaml",
-  "bun.lock",
-  "bun.lockb",
+// Installed dependencies and build output of every supported stack, never worth reading.
+const SKIP_DIRS = new Set([
+  "node_modules", ".git", "dist", "coverage", ".nightshift",
+  ".venv", "venv", "__pycache__", ".pytest_cache", "target", ".gradle", "vendor",
 ]);
+const FORBIDDEN_WRITE_BASENAMES = DEPENDENCY_FILES;
 
 /**
  * Resolves a relative path strictly inside `repoDir`. Rejects absolute paths,

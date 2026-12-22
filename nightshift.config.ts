@@ -3,7 +3,8 @@ import { defineConfig, validateConfig } from "./src/config.ts";
 export default validateConfig(
   defineConfig({
     repoDir: "demo-repo",
-    runner: "vitest",
+    // "auto" detects the framework; or one of vitest, jest, pytest, go, maven.
+    runner: "auto",
     reruns: 300,
     batchSize: 10,
     verifyRuns: 200,

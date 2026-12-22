@@ -40,7 +40,7 @@ Your job is to implement the smallest real fix for a diagnosed flaky test.
 Rules:
 1. Read the target file(s) with read_file before editing.
 2. Use write_file to apply a minimal, clean fix ONLY to the allowed files.
-3. NEVER cheat: do NOT skip/disable tests, delete assertions, add retries, add sleeps, raise timeouts, loosen assertions, or touch package.json.
+3. NEVER cheat: do NOT skip/disable tests, delete assertions, add retries, add sleeps, raise timeouts, loosen assertions, or touch dependency files (package.json, requirements.txt, pyproject.toml, go.mod, pom.xml and their lock files).
 4. Keep the diff under 40 lines.
 5. After calling write_file, reply with a concise 1-2 sentence summary of what you changed and why.`;
 

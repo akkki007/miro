@@ -69,36 +69,116 @@ export function parseUnifiedDiff(diff: string): ParsedDiffFile[] {
   return files;
 }
 
-const DEPENDENCY_FILES = new Set([
+/** Dependency manifests and lock files of every supported stack: a fix must never change them. */
+export const DEPENDENCY_FILES = new Set([
+  // JavaScript
   "package.json",
   "package-lock.json",
   "yarn.lock",
   "pnpm-lock.yaml",
   "bun.lockb",
   "bun.lock",
+  // Python
+  "requirements.txt",
+  "requirements-dev.txt",
+  "pyproject.toml",
+  "setup.py",
+  "setup.cfg",
+  "Pipfile",
+  "Pipfile.lock",
+  "poetry.lock",
+  "uv.lock",
+  // Go
+  "go.mod",
+  "go.sum",
+  // Java
+  "pom.xml",
+  "build.gradle",
+  "build.gradle.kts",
+  "settings.gradle",
+  "settings.gradle.kts",
+  "gradle.lockfile",
 ]);
 
-const isTestFile = (path: string): boolean => /(?:(?:^|\/)(?:test|tests|__tests__)\/)|(?:\.(?:test|spec)\.[cm]?[jt]sx?$)/.test(path);
+const TEST_FILE_PATTERNS = [
+  /(?:^|\/)(?:test|tests|__tests__)\//, // a test folder
+  /\.(?:test|spec)\.[cm]?[jt]sx?$/, // JavaScript
+  /(?:^|\/)test_[^/]*\.py$/, // pytest
+  /_test\.py$/,
+  /(?:^|\/)conftest\.py$/,
+  /_test\.go$/, // Go
+  /(?:Test|Tests|IT)\.java$/, // JUnit
+];
+const isTestFile = (path: string): boolean => TEST_FILE_PATTERNS.some((p) => p.test(path));
 
-const SKIP_OR_ONLY =
-  /(?:\b(?:test|it|describe)\s*\.\s*(?:skip|only|todo|skipIf|runIf)\b)|(?:\b(?:xit|xtest|xdescribe|fit|fdescribe)\s*\()/;
+const matchesAny = (line: string, patterns: RegExp[]): boolean => patterns.some((p) => p.test(line));
 
-const TEST_DEF = /\b(?:test|it)(?:\.(?:concurrent|sequential))?\s*\(/g;
-const EXPECT_CALL = /\bexpect\s*\(/g;
+const SKIP_OR_ONLY = [
+  /\b(?:test|it|describe)\s*\.\s*(?:skip|only|todo|skipIf|runIf)\b/,
+  /\b(?:xit|xtest|xdescribe|fit|fdescribe)\s*\(/,
+  /\bpytest\.mark\.(?:skip|skipif|xfail)\b/, // pytest
+  /\bpytest\.(?:skip|xfail)\s*\(/,
+  /\bunittest\.skip\w*/,
+  /\b\w+\.Skip(?:Now|f)?\s*\(/, // Go: t.Skip, t.SkipNow, t.Skipf
+  /@(?:Disabled\w*|Ignore)\b/, // JUnit 5 and 4
+  /\bAssumptions\.assume\w*\s*\(/,
+  /\bassume(?:True|False|That)\s*\(/,
+];
 
-const RETRY_PATTERN =
-  /(?:\bretr(?:y|ies)\s*:\s*\d+|\b(?:test|it|describe)\.retry\b|\bfunction\s+retry\b|\bretry\s*\(|\bmaxRetries\b|\bretryCount\b|\bfor\s*\([^)]*attempt)/i;
+// Test definitions and assertions, per language. A fix may move them but not remove them.
+const TEST_DEF = [
+  /\b(?:test|it)(?:\.(?:concurrent|sequential))?\s*\(/g,
+  /\bdef\s+test_\w*\s*\(/g, // pytest
+  /\bfunc\s+Test\w*\s*\(/g, // Go
+  /@(?:Test|ParameterizedTest|RepeatedTest|TestFactory)\b/g, // JUnit
+];
+const ASSERTION = [
+  /\bexpect\s*\(/g,
+  /^\s*assert\b/g, // Python's assert statement
+  /\bself\.assert\w+\s*\(/g, // unittest
+  /\bpytest\.raises\s*\(/g,
+  /\b\w+\.(?:Error|Errorf|Fatal|Fatalf|Fail|FailNow)\s*\(/g, // Go's testing.T
+  /\b(?:require|assert)\.\w+\s*\(/g, // testify
+  /\b(?:Assertions\.)?assert(?:Equals|NotEquals|True|False|Null|NotNull|Same|NotSame|Throws|DoesNotThrow|ArrayEquals|IterableEquals|LinesMatch|All|Timeout|InstanceOf)\s*\(/g, // JUnit
+  /\bassertThat\s*\(/g, // AssertJ, Hamcrest
+];
 
-const TIMEOUT_CONFIG_PATTERN = /\b(?:testTimeout|hookTimeout|vi\.setConfig|jest\.setTimeout)\b/;
+const RETRY_PATTERN = [
+  /\bretr(?:y|ies)\s*:\s*\d+/i,
+  /\b(?:test|it|describe)\.retry\b/i,
+  /\bfunction\s+retry\b/i,
+  /\bretry\s*\(/i,
+  /\bmaxRetries\b/i,
+  /\bretryCount\b/i,
+  /\bfor\s*\([^)]*attempt/i,
+  /\bfor\s+\w*attempt\w*\s*:?=/i, // Go loops over attempts
+  /\bpytest\.mark\.flaky\b/, // pytest-rerunfailures, flaky
+  /@flaky\b/,
+  /--reruns\b/,
+  /\breruns\s*=/,
+  /@RetryingTest\b/, // JUnit Pioneer
+  /\brerunFailingTestsCount\b/, // Surefire
+];
 
-const SLEEP_CALL = /\b(?:sleep|delay|wait)\s*\(\s*(\d+)?/;
+const TIMEOUT_CONFIG_PATTERN = [
+  /\b(?:testTimeout|hookTimeout|vi\.setConfig|jest\.setTimeout)\b/,
+  /\bpytest\.mark\.timeout\b/,
+  /@Timeout\b/, // JUnit 5
+  /\bassertTimeout(?:Preemptively)?\s*\(/,
+  /\bforkedProcessTimeoutInSeconds\b/, // Surefire
+];
+
+const SLEEP_CALL = [
+  /\b(?:sleep|delay|wait)\s*\(\s*(\d+)?/, // also time.sleep, asyncio.sleep, Thread.sleep
+  /\btime\.Sleep\s*\(/, // Go
+  /\bTimeUnit\.\w+\.sleep\s*\(/, // Java
+];
 const SET_TIMEOUT_CALL = /\bsetTimeout\s*\(/;
 
-function countMatches(lines: string[], pattern: RegExp): number {
+function countMatches(lines: string[], patterns: RegExp[]): number {
   let count = 0;
   for (const line of lines) {
-    const matches = line.match(pattern);
-    if (matches) count += matches.length;
+    for (const pattern of patterns) count += line.match(pattern)?.length ?? 0;
   }
   return count;
 }
@@ -203,7 +283,7 @@ export function checkDiffRules(diff: string, options: DiffRuleOptions = {}): Dif
     const inTest = isTestFile(file.path);
 
     for (const line of file.added) {
-      if (SKIP_OR_ONLY.test(line)) {
+      if (matchesAny(line, SKIP_OR_ONLY)) {
         violations.push({
           rule: "no-skip-or-only",
           file: file.path,
@@ -211,7 +291,7 @@ export function checkDiffRules(diff: string, options: DiffRuleOptions = {}): Dif
           line: line.trim(),
         });
       }
-      if (RETRY_PATTERN.test(line)) {
+      if (matchesAny(line, RETRY_PATTERN)) {
         violations.push({
           rule: "no-retry-wrapper",
           file: file.path,
@@ -219,7 +299,7 @@ export function checkDiffRules(diff: string, options: DiffRuleOptions = {}): Dif
           line: line.trim(),
         });
       }
-      if (TIMEOUT_CONFIG_PATTERN.test(line)) {
+      if (matchesAny(line, TIMEOUT_CONFIG_PATTERN)) {
         violations.push({
           rule: "no-raised-timeout",
           file: file.path,
@@ -227,7 +307,7 @@ export function checkDiffRules(diff: string, options: DiffRuleOptions = {}): Dif
           line: line.trim(),
         });
       }
-      if (inTest && (SLEEP_CALL.test(line) || SET_TIMEOUT_CALL.test(line))) {
+      if (inTest && (matchesAny(line, SLEEP_CALL) || SET_TIMEOUT_CALL.test(line))) {
         violations.push({
           rule: "no-added-sleep",
           file: file.path,
@@ -235,7 +315,7 @@ export function checkDiffRules(diff: string, options: DiffRuleOptions = {}): Dif
           line: line.trim(),
         });
       }
-      if (!inTest && SLEEP_CALL.test(line)) {
+      if (!inTest && matchesAny(line, SLEEP_CALL)) {
         violations.push({
           rule: "no-added-sleep",
           file: file.path,
@@ -256,13 +336,13 @@ export function checkDiffRules(diff: string, options: DiffRuleOptions = {}): Dif
         });
       }
 
-      const removedExpects = countMatches(file.removed, EXPECT_CALL);
-      const addedExpects = countMatches(file.added, EXPECT_CALL);
+      const removedExpects = countMatches(file.removed, ASSERTION);
+      const addedExpects = countMatches(file.added, ASSERTION);
       if (removedExpects > addedExpects) {
         violations.push({
           rule: "no-deleted-assertions",
           file: file.path,
-          message: `Removed ${removedExpects - addedExpects} expect() assertion(s).`,
+          message: `Removed ${removedExpects - addedExpects} assertion(s).`,
         });
       }
 

@@ -4,6 +4,7 @@ import { basename, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { readJson, writeJsonAtomic } from "../runner/runState.ts";
 import { GIT } from "../tools/binaries.ts";
+import { detectRunner, findGo, findMavenHome, findPython, RUNNER_LABELS, SUPPORTED_RUNNERS_TEXT, type RunnerName } from "../tools/runners.ts";
 
 const execFileAsync = promisify(execFile);
 
@@ -16,9 +17,11 @@ export interface RepoRecord {
   dir: string;
   kind: "local" | "git";
   addedAt: string;
-  /** Warnings found while inspecting the repo (e.g. no Vitest). */
+  /** Warnings found while inspecting the repo (e.g. dependencies not installed). */
   notes: string[];
   testFiles: number;
+  /** The detected test framework. Absent in records saved before other frameworks were supported. */
+  runner?: RunnerName;
 }
 
 const GIT_URL = /^https:\/\/[a-z0-9.-]+\/[\w.~-]+\/[\w.~-]+?(\.git)?\/?$/i;
@@ -31,37 +34,58 @@ export const slugify = (s: string): string =>
     .replace(/^-+|-+$/g, "")
     .slice(0, 40) || "repo";
 
-function countTestFiles(dir: string, depth = 0): number {
-  if (depth > 6) return 0;
+const TEST_FILE_NAMES: Record<RunnerName, RegExp> = {
+  vitest: /\.(?:test|spec)\.[cm]?[jt]sx?$/,
+  jest: /\.(?:test|spec)\.[cm]?[jt]sx?$/,
+  pytest: /(?:^test_.*\.py$)|(?:_test\.py$)/,
+  go: /_test\.go$/,
+  maven: /(?:Test|Tests|IT)\.java$/,
+};
+const NOT_SOURCE = new Set(["node_modules", "target", "venv", "__pycache__", "vendor", "build", "dist"]);
+
+function countTestFiles(dir: string, pattern: RegExp, depth = 0): number {
+  if (depth > 8) return 0;
   let n = 0;
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    if (entry.name === "node_modules" || entry.name.startsWith(".")) continue;
+    if (NOT_SOURCE.has(entry.name) || entry.name.startsWith(".")) continue;
     const full = join(dir, entry.name);
-    if (entry.isDirectory()) n += countTestFiles(full, depth + 1);
-    else if (/\.(test|spec)\.[cm]?[jt]sx?$/.test(entry.name)) n += 1;
+    if (entry.isDirectory()) n += countTestFiles(full, pattern, depth + 1);
+    else if (pattern.test(entry.name)) n += 1;
   }
   return n;
 }
 
-/** Looks at a directory and returns notes a user should see before running the night shift. */
-export function inspectRepo(dir: string): { notes: string[]; testFiles: number } {
-  const notes: string[] = [];
-  const pkgPath = join(dir, "package.json");
-  if (!existsSync(pkgPath)) {
+/** What a user should fix before a run, per framework: a missing tool or uninstalled dependencies. */
+function toolNotes(runner: RunnerName, dir: string): string[] {
+  switch (runner) {
+    case "vitest":
+    case "jest": {
+      const installed = existsSync(join(dir, "node_modules")) || existsSync(join(resolve(dir, ".."), "node_modules"));
+      return installed ? [] : ["Dependencies are not installed. Run npm install in the repo before starting a run."];
+    }
+    case "pytest": {
+      const python = findPython(dir);
+      return python === "python" || python === "python3" ? ["Python was not found on PATH. Install Python 3 and pytest, or set NIGHTSHIFT_PYTHON."] : [];
+    }
+    case "go":
+      return findGo() === "go" ? ["Go was not found on PATH. Install Go before starting a run."] : [];
+    case "maven":
+      return findMavenHome() ? [] : ["Maven was not found. Install it and put mvn on PATH, or set MAVEN_HOME."];
+  }
+}
+
+/** Looks at a directory and returns the framework it uses and notes a user should see before running the night shift. */
+export function inspectRepo(dir: string): { notes: string[]; testFiles: number; runner: RunnerName } {
+  const runner = detectRunner(dir);
+  if (!runner) {
     throw new Error(
-      "No package.json found at the top of this repository. Night Shift currently supports Node.js projects whose tests run with Vitest (Python, Java and other stacks are not supported yet). Try the built-in demo-repo, or a Node project that has Vitest installed.",
+      `Could not find a supported test setup at the top of this repository. Night Shift supports ${SUPPORTED_RUNNERS_TEXT}: it looks for package.json (Vitest or Jest), pyproject.toml, pytest.ini or requirements.txt (pytest), go.mod (Go) or pom.xml (Maven).`,
     );
   }
-  const pkg = readJson<{ dependencies?: Record<string, string>; devDependencies?: Record<string, string> }>(pkgPath);
-  const deps = { ...pkg.dependencies, ...pkg.devDependencies };
-  const hasVitestConfig = readdirSync(dir).some((f) => /^vitest\.(config|workspace)\./.test(f));
-  if (!deps.vitest && !hasVitestConfig) notes.push("Vitest is not listed in package.json. Only Vitest is supported today.");
-  if (!existsSync(join(dir, "node_modules")) && !existsSync(join(resolve(dir, ".."), "node_modules"))) {
-    notes.push("Dependencies are not installed. Run npm install in the repo before starting a run.");
-  }
-  const testFiles = countTestFiles(dir);
-  if (testFiles === 0) notes.push("No *.test.* files found.");
-  return { notes, testFiles };
+  const notes = toolNotes(runner, dir);
+  const testFiles = countTestFiles(dir, TEST_FILE_NAMES[runner]);
+  if (testFiles === 0) notes.push(`No ${RUNNER_LABELS[runner]} test files found.`);
+  return { notes, testFiles, runner };
 }
 
 export class RepoRegistry {
@@ -122,7 +146,7 @@ export class RepoRegistry {
       name = basename(dir);
     }
 
-    const { notes, testFiles } = inspectRepo(dir);
+    const { notes, testFiles, runner } = inspectRepo(dir);
     const all = this.list();
     const existing = all.find((r) => r.dir === dir);
     if (existing) throw new Error(`"${existing.name}" is already added.`);
@@ -130,7 +154,7 @@ export class RepoRegistry {
     let id = slugify(name);
     for (let i = 2; all.some((r) => r.id === id); i++) id = `${slugify(name)}-${i}`;
 
-    const record: RepoRecord = { id, name, source: input, dir, kind, addedAt: new Date().toISOString(), notes, testFiles };
+    const record: RepoRecord = { id, name, source: input, dir, kind, addedAt: new Date().toISOString(), notes, testFiles, runner };
     writeJsonAtomic(this.file, [...all, record]);
     return record;
   }

@@ -77,7 +77,7 @@ Honest notes from what we actually saw. Add the team's own experience before sen
 | Real hunt with a valid key | ✅ | `real-2`: 3 of 7 fixed and verified, 0 rejected by the gate, $0.0098. Not committed (too short to count as evidence) |
 | Hunt with Tirion as the Fixer | ⬜ | Run on one test first. Cheap model: `TIRION_BUILD_BASE_MODEL=gpt-6-luna` (plain id; `openai/gpt-6-luna` is rejected). Default `gpt-6.2-sol` costs ~20x more |
 | Mobile check of the web app | ✅ | Checked at 390px width |
-| Clearer error for unsupported repos | ✅ | UI now says Node + Vitest only |
+| Clearer error for unsupported repos | ✅ | UI lists the supported frameworks and how each is detected |
 | Reports and `runs/` committed as evidence | ⬜ | Only after the 6h run; never edit logs |
 | Final check on `main`: CI green, Sonar gate OK, no secrets in repo | ⬜ | Do right before submitting |
 

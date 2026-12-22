@@ -18,7 +18,7 @@ describe("validateConfig", () => {
   test("rejects a non-object", () => expect(() => validateConfig(null)).toThrow("expected an object"));
 
   test("lists every problem", () => {
-    const bad = { ...valid, repoDir: "", runner: "jest", reruns: 0, budgetUsd: -1 };
+    const bad = { ...valid, repoDir: "", runner: "mocha", reruns: 0, budgetUsd: -1 };
     expect(() => validateConfig(bad)).toThrow(/repoDir[\s\S]*runner[\s\S]*reruns[\s\S]*budgetUsd/);
   });
 

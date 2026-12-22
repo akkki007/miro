@@ -47,7 +47,7 @@ export function buildTirionPrompt(
     `Suggested direction: ${diagnosis.suggestedFix}`,
     ...(relatedTestIds.length ? [`This one fix must also make these tests pass (same root cause): ${relatedTestIds.join(", ")}`] : []),
     `You may edit ONLY these files: ${allowedFiles.join(", ")}.`,
-    "Never skip/disable tests, delete or loosen assertions, add retries or sleeps, raise timeouts, or touch package.json.",
+    "Never skip/disable tests, delete or loosen assertions, add retries or sleeps, raise timeouts, or touch dependency files (package.json, requirements.txt, pyproject.toml, go.mod, pom.xml and their lock files).",
     "Keep the diff under 40 changed lines. Do not commit. Reply with a 1-2 sentence summary.",
   ];
   if (sonarContext) parts.push(sonarContext);

@@ -37,6 +37,7 @@ and **SonarQube Cloud** ([project overview](https://sonarcloud.io/project/overvi
 | Overnight shift (`nightshift shift --hours 7 --interval 45m`): an Omega workflow with one checkpointed step per cycle. Each cycle first re-checks every verified fix (re-applies its diff in a fresh workspace and reruns its tests) to catch regressions, then hunts flaky tests that are new or regressed, leaving alone tests an earlier cycle already handled. Per-test state (healthy, flaky, fixed, regressed) and every transition go to `runs/history.json`. Shift report with a "Regressed since last fix" section; per-test status strip and cycle table in the web app ("Overnight shift" in the start panel) | Done, unit tested with an injected clock (several cycles, a caught regression, a kill and resume) and a real `SIGKILL` crash-resume test of the CLI |
 | Alerts and a nightly schedule: with `NIGHTSHIFT_WEBHOOK_URL` set, an Omega `send_alert` step posts a Slack-compatible summary (headline, estimated CI time saved, what went wrong, report link) once the report is written: once per hunt, once per shift. The attempt is recorded in `alert.json` before the request goes out, so a resume never posts twice, and the URL is never logged. `.github/workflows/nightshift.yml` runs a hunt on `demo-repo` nightly and from the Actions tab, with a spend cap, skips cleanly without a model key secret, and uploads `runs/` and `reports/` | Done, unit + workflow tested (one post across a resume that re-runs every step) |
 | Live run against a real model (`gpt-6-luna`): the agents call OpenAI's Responses API (tools and reasoning together; prompts not stored), every model-facing tool schema is checked, and the spend cap uses the model's real prices (`NIGHTSHIFT_PRICE_*_PER_M`). A run stopped by a rejected key logs the provider's own reason with credentials masked | Done; first real hunt on `demo-repo` (`runs/a1-check.jsonl`): 6 of 7 flaky tests fixed and verified 20/20 for $0.0066 |
+| Five test frameworks: Vitest, Jest, pytest, Go `testing` and JUnit 5 (Maven), detected from the repo's files (`runner: "auto"`) or chosen in the config. Each runs with a fixed shuffle seed (Vitest `--sequence.seed`, Jest `--randomize --seed`, a bundled pytest plugin, `go test -shuffle`, Surefire + JUnit's random orderers), so a failing order replays exactly. The anti-cheat gate knows each language's skips, retries, sleeps, timeouts, assertions and dependency files. A planted-flaky example repo per framework lives in `examples/` | Done; unit tested, plus real seeded runs of every example (they skip when a toolchain is missing). Detection finds all 3 planted flaky tests in each of `examples/jest-demo`, `pytest-demo`, `go-demo` and `maven-demo` |
 | Shift keeps the machine awake (Windows power request, `caffeinate`, `systemd-inhibit`) and lets it sleep again when the shift ends or its process dies; `NIGHTSHIFT_KEEP_AWAKE=0` turns it off | Done, unit tested; on Windows also with the real helper |
 
 ## How it works
@@ -108,7 +109,7 @@ Add a repository, see what each service does, and run the night shift from the b
 npm run ui               # serves http://127.0.0.1:4174 (localhost only)
 ```
 
-Paste a public https git URL (cloned into `.nightshift/repos/`) or a local path, pick *Find only*, *Full hunt* or *Overnight shift* (with its length and the minutes between cycles), and start. Runs are detached CLI processes, so closing the app or restarting the server never interrupts one. The target repo needs its dependencies installed and Vitest as its test runner. Code lives in `src/ui/` (server, repo registry, `public/` front end styled like the landing page).
+Paste a public https git URL (cloned into `.nightshift/repos/`) or a local path, pick *Find only*, *Full hunt* or *Overnight shift* (with its length and the minutes between cycles), and start. Runs are detached CLI processes, so closing the app or restarting the server never interrupts one. The target repo needs one of the supported frameworks (see [Supported test frameworks](#supported-test-frameworks)) with its dependencies installed; the app shows which framework it detected. Code lives in `src/ui/` (server, repo registry, `public/` front end styled like the landing page).
 
 ### CLI commands
 
@@ -161,7 +162,7 @@ Resume guarantees:
 | Key | Meaning |
 |---|---|
 | `repoDir` | Repo under test (`demo-repo`) |
-| `runner` | Test runner (`vitest`) |
+| `runner` | Test framework: `auto` (detect from the repo's files) or one of `vitest`, `jest`, `pytest`, `go`, `maven` |
 | `reruns` / `batchSize` | Detection reruns, checkpointed every batch |
 | `verifyRuns` | Shuffled reruns a fix must pass (default `200`) |
 | `maxFixAttempts` | Max Fixer attempts per flaky test (default `3`) |
@@ -171,6 +172,24 @@ Resume guarantees:
 Model and Sonar keys go in `.env` (see `.env.example`). Never commit real keys.
 
 Optional alerts: set `NIGHTSHIFT_WEBHOOK_URL` (a Slack incoming webhook, or anything that takes the same JSON) to get one post per hunt or shift when its report is written. `NIGHTSHIFT_REPORT_BASE_URL` sets the report link in the post; without it the post links the GitHub Actions run, or the local report file.
+
+## Supported test frameworks
+
+| Framework | Detected by | Needs | Shuffle with a fixed seed | Example |
+|---|---|---|---|---|
+| Vitest | `vitest` in package.json, or `vitest.config.*` | `npm install` | `--sequence.shuffle --sequence.seed=N` | `demo-repo/` |
+| Jest | `jest` in package.json, or `jest.config.*` | `npm install` | `--randomize --seed=N` (tests within a file) | `examples/jest-demo/` |
+| pytest | `pyproject.toml`, `pytest.ini`, `setup.cfg`, `tox.ini`, `requirements.txt` or `conftest.py` | Python 3 + pytest (no plugin needed) | bundled plugin `src/tools/pytest/nightshift_shuffle.py`: modules, then tests in each | `examples/pytest-demo/` |
+| Go `testing` | `go.mod` | Go 1.17+ | `go test -shuffle=N` (tests within a package) | `examples/go-demo/` |
+| JUnit 5 (Maven) | `pom.xml` | Java 17+ and Maven | Surefire `runOrder=random` + JUnit's random class and method orderers, same seed | `examples/maven-demo/` |
+
+A JavaScript repo that names no framework is run with Vitest, as before. To force one, set `runner` in `nightshift.config.ts` or `NIGHTSHIFT_RUNNER`. pytest runs with the repo's own `.venv` when it has one, else `NIGHTSHIFT_PYTHON`, else `python` on PATH. Maven is found through `MAVEN_HOME` or `mvn` on PATH, and started with `java` directly (no shell).
+
+Try one:
+
+```bash
+node src/cli.ts start --repo examples/pytest-demo --reruns 20   # finds the 3 planted flaky tests
+```
 
 ## Nightly hunt on GitHub Actions
 
@@ -186,9 +205,10 @@ src/
   reporter/     Idempotent PR creator and Morning Report renderer
   runner/       Crash-safe detection Runner on Omega, batching, atomic state & locks
   workflow/     End-to-end Night Shift Omega workflow with human approval step, and the overnight shift loop
-  tools/        Vitest runner, flakiness stats, append-only JSONL logger, per-test history
+  tools/        Test runners (Vitest, Jest, pytest, Go, Maven) and JUnit XML reader, flakiness stats, append-only JSONL logger, per-test history
   cli.ts        CLI entry point (start, hunt, shift, resume, status, report)
 demo-repo/      Fixture repo with 7 deliberately flaky tests + 23 healthy tests
+examples/       One small planted-flaky repo per other framework: jest-demo, pytest-demo, go-demo, maven-demo
 docs/           Demo answer key (isolated from agents) and crash-resume evidence
 landing/        Standalone static landing page (HTML, Tailwind CSS v4, vanilla JS)
 runs/ reports/  Append-only JSONL run logs and history.json (committed as hackathon evidence), and generated Morning Reports

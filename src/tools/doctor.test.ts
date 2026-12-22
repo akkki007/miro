@@ -27,6 +27,13 @@ describe("nightshift doctor", () => {
     expect(checks[5]?.status).toBe("warn");
   });
 
+  test("lists the test toolchains found and missing, without failing for a missing one", async () => {
+    const all = (await runDoctor(opts({ env: { OPENAI_API_KEY: "ok" } }))).find((c) => c.name === "Test frameworks");
+    expect(all).toEqual({ name: "Test frameworks", status: "ok", detail: "Vitest, Jest, pytest (Python), Go, JUnit 5 (Java + Maven)" });
+    const some = (await runDoctor(opts({ env: { OPENAI_API_KEY: "ok" }, findExecutableFn: finder(["go", "mvn"]) }))).find((c) => c.name === "Test frameworks");
+    expect(some).toEqual({ name: "Test frameworks", status: "ok", detail: "Vitest, Jest, pytest (Python); not installed: Go, JUnit 5 (Java + Maven)" });
+  });
+
   test("offline skips fetch; online maps 200, 401 and 500 safely", async () => {
     let calls = 0;
     const fetchFn = (async (_input: string | URL | Request, init?: RequestInit) => {
