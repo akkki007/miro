@@ -3,8 +3,8 @@ The fonts in this folder are the latin subsets served by Google Fonts. Each is l
 newsreader.woff2: Newsreader
 Copyright 2020 The Newsreader Project Authors (http://github.com/productiontype/Newsreader)
 
-schibsted-grotesk.woff2: Schibsted Grotesk
-Copyright 2023 The Schibsted-Grotesk Project Authors (https://github.com/schibsted/schibsted-grotesk)
+inter.woff2: Inter
+Copyright 2020 The Inter Project Authors (https://github.com/rsms/inter)
 
 plex-mono-400.woff2, plex-mono-500.woff2: IBM Plex Mono
 Copyright © 2017 IBM Corp. with Reserved Font Name "Plex"

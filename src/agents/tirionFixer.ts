@@ -26,9 +26,47 @@ export interface TirionFixOptions {
   execFn?: (bin: string, args: string[], cwd: string, timeoutMs: number) => Promise<string>;
 }
 
-const defaultExec: NonNullable<TirionFixOptions["execFn"]> = async (bin, args, cwd, timeoutMs) => {
-  const { stdout } = await execFileAsync(bin, args, { cwd, timeout: timeoutMs, maxBuffer: 8 * 1024 * 1024 });
-  return stdout;
+/** Tirion's own default model is about 20 times the price of this one, and it spends from the user's key. */
+export const DEFAULT_TIRION_MODEL = "gpt-6-luna";
+
+/** A fix is a small edit: a runaway Tirion session must not burn credits for ten minutes. */
+const MAX_TIRION_SECONDS = 420;
+
+/**
+ * The headless command line for one fix. Build mode with workspace access lets Tirion edit files in
+ * the isolated workspace only. `fail-on-ask` makes a request for approval an error: an unattended
+ * run has nobody to answer, and an error is retried by the Fixer's attempt loop.
+ */
+export function buildTirionArgs(prompt: string, timeoutMs: number): string[] {
+  const seconds = Math.max(30, Math.min(MAX_TIRION_SECONDS, Math.floor(timeoutMs / 1000) - 15));
+  return ["--mode", "build", "--access", "workspace", "--prompt-permission-mode", "fail-on-ask", "--timeout", String(seconds), "--prompt", prompt];
+}
+
+/** The model Tirion uses for a fix: TIRION_BUILD_BASE_MODEL, then NIGHTSHIFT_TIRION_MODEL, then the cheap default. */
+export function tirionModelFromEnv(env: NodeJS.ProcessEnv = process.env): string {
+  return env.TIRION_BUILD_BASE_MODEL?.trim() || env.NIGHTSHIFT_TIRION_MODEL?.trim() || DEFAULT_TIRION_MODEL;
+}
+
+/**
+ * Runs Tirion and returns its stdout. Exit code 1 means "stopped short" (for example it could not run
+ * the tests it wanted to run), but the edit it made is still in the workspace, so the output is returned
+ * and the Gatekeeper and Verifier judge the diff. Every other failure (provider lost, timeout, bad
+ * command line) is an error.
+ */
+export const runTirionProcess: NonNullable<TirionFixOptions["execFn"]> = async (bin, args, cwd, timeoutMs) => {
+  try {
+    const { stdout } = await execFileAsync(bin, args, {
+      cwd,
+      timeout: timeoutMs,
+      maxBuffer: 8 * 1024 * 1024,
+      env: { ...process.env, TIRION_BUILD_BASE_MODEL: tirionModelFromEnv() },
+    });
+    return stdout;
+  } catch (err) {
+    const failure = err as { code?: unknown; stdout?: unknown };
+    if (failure.code === 1 && typeof failure.stdout === "string") return failure.stdout;
+    throw err;
+  }
 };
 
 /** Builds the headless prompt handed to Tirion for one fix attempt. */
@@ -48,7 +86,8 @@ export function buildTirionPrompt(
     ...(relatedTestIds.length ? [`This one fix must also make these tests pass (same root cause): ${relatedTestIds.join(", ")}`] : []),
     `You may edit ONLY these files: ${allowedFiles.join(", ")}.`,
     "Never skip/disable tests, delete or loosen assertions, add retries or sleeps, raise timeouts, or touch dependency files (package.json, requirements.txt, pyproject.toml, go.mod, pom.xml and their lock files).",
-    "Keep the diff under 40 changed lines. Do not commit. Reply with a 1-2 sentence summary.",
+    "Keep the diff under 40 changed lines. Do not commit.",
+    "Do NOT run tests, install packages or start servers: this workspace has no test setup, and the harness reruns the tests itself. Make the edit, then reply with a 1-2 sentence summary.",
   ];
   if (sonarContext) parts.push(sonarContext);
   if (previous.length > 0) {
@@ -74,8 +113,9 @@ export async function proposeFixWithTirion(opts: TirionFixOptions): Promise<FixP
 
   opts.log?.append({ type: "fixer.start", runId: opts.runId, testId: opts.diagnosis.testId, attempt: opts.attempt, branchName, allowedFiles, backend: "tirion" });
 
-  const exec = opts.execFn ?? defaultExec;
-  const stdout = await exec(bin, ["--prompt", prompt], opts.repoDir, opts.timeoutMs ?? 10 * 60_000);
+  const exec = opts.execFn ?? runTirionProcess;
+  const timeoutMs = opts.timeoutMs ?? 10 * 60_000;
+  const stdout = await exec(bin, buildTirionArgs(prompt, timeoutMs), opts.repoDir, timeoutMs);
 
   const diff = (opts.getDiffFn ?? gitDiffInDir)(opts.repoDir);
   const filesEdited = [...diff.matchAll(/^\+\+\+ b\/(.+)$/gm)].map((m) => m[1]);

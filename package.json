@@ -17,6 +17,7 @@
     "flake-check": "node src/flake-check.ts",
     "nightshift": "node src/cli.ts",
     "ui": "node src/ui/server.ts",
+    "ui:data": "node src/ui/siteData.ts",
     "voice": "node src/voice/main.ts"
   },
   "devDependencies": {

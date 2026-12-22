@@ -15,6 +15,8 @@ export default defineConfig({
         "src/**/testHelpers.ts",
         "src/flake-check.ts",
         "src/cli.ts",
+        // A one-off script that rebuilds the web page's demo data from a local run folder.
+        "src/ui/siteData.ts",
       ],
       reporter: ["text", "lcov"],
     },
