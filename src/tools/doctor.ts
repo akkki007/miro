@@ -1,3 +1,4 @@
+import { callConfigFromEnv, callEnabled, checkAccountSid, checkPhoneNumber, twilioAuth, type CallConfig } from "../reporter/phoneCall.ts";
 import { GIT, GH, findExecutable } from "./binaries.ts";
 
 export type DoctorCheck = { name: string; status: "ok" | "warn" | "fail"; detail: string };
@@ -39,6 +40,55 @@ function toolchainCheck(env: NodeJS.ProcessEnv, find: typeof findExecutable): Do
   return { name: "Test frameworks", status: "ok", detail: missing.length ? `${detail}; not installed: ${missing.join(", ")}` : detail };
 }
 
+const CALL_SETTINGS = ["TWILIO_ACCOUNT_SID", "TWILIO_AUTH_TOKEN", "TWILIO_FROM", "NIGHTSHIFT_CALL_TO"] as const;
+/** "+919876543210" → "+91…3210": enough to recognise, not enough to dial. */
+const maskPhone = (n: string) => `${n.slice(0, 3)}…${n.slice(-4)}`;
+
+/** The Morning Call is optional: off is fine, half set up is a warning. */
+function morningCallCheck(env: NodeJS.ProcessEnv): DoctorCheck {
+  const name = "Morning Call";
+  const missing = CALL_SETTINGS.filter((k) => !env[k]?.trim());
+  if (missing.length === CALL_SETTINGS.length) return { name, status: "ok", detail: "off (optional; set TWILIO_* and NIGHTSHIFT_CALL_TO to phone the owner after a run)" };
+  if (missing.length) return { name, status: "warn", detail: `incomplete, no call will be placed; missing ${missing.join(", ")}` };
+  const call = callConfigFromEnv(env) as Required<CallConfig>;
+  try {
+    checkAccountSid(call.accountSid);
+    checkPhoneNumber(call.from, "TWILIO_FROM");
+    checkPhoneNumber(call.to, "NIGHTSHIFT_CALL_TO");
+  } catch (err) {
+    return { name, status: "warn", detail: (err as Error).message };
+  }
+  return { name, status: "ok", detail: `on: calls ${maskPhone(call.to)} from ${maskPhone(call.from)}, voice ${call.voice}` };
+}
+
+/** Asks Twilio (read-only, no call placed) whether the credentials work, the number is ours, and a trial may call the owner. */
+async function twilioAccessCheck(call: Required<Pick<CallConfig, "accountSid" | "authToken" | "from" | "to">>, fetchFn: typeof fetch): Promise<DoctorCheck> {
+  const name = "Twilio access";
+  const base = `https://api.twilio.com/2010-04-01/Accounts/${call.accountSid}`;
+  const get = async (path: string) => {
+    const res = await fetchFn(`${base}${path}`, { method: "GET", headers: { Authorization: twilioAuth(call) } });
+    return { status: res.status, ok: res.ok, json: res.ok ? ((await res.json()) as Record<string, unknown>) : {} };
+  };
+  try {
+    const account = await get(".json");
+    if (account.status === 401) return { name, status: "fail", detail: "Twilio rejected TWILIO_ACCOUNT_SID / TWILIO_AUTH_TOKEN (HTTP 401)" };
+    if (!account.ok) return { name, status: "warn", detail: `could not verify the Twilio credentials (HTTP ${account.status})` };
+    const numbers = await get(`/IncomingPhoneNumbers.json?PhoneNumber=${encodeURIComponent(call.from)}`);
+    if (!(numbers.json.incoming_phone_numbers as unknown[] | undefined)?.length) {
+      return { name, status: "fail", detail: "TWILIO_FROM is not a phone number on this Twilio account" };
+    }
+    if (account.json.type === "Trial") {
+      const verified = await get(`/OutgoingCallerIds.json?PhoneNumber=${encodeURIComponent(call.to)}`);
+      if (!(verified.json.outgoing_caller_ids as unknown[] | undefined)?.length) {
+        return { name, status: "fail", detail: "a trial account can only call verified numbers; verify NIGHTSHIFT_CALL_TO in the Twilio console" };
+      }
+    }
+    return { name, status: "ok", detail: `Twilio accepted the credentials (${account.json.type === "Trial" ? "trial" : "paid"} account); no call was placed` };
+  } catch {
+    return { name, status: "warn", detail: "could not reach Twilio to verify the credentials" };
+  }
+}
+
 export async function runDoctor(opts: DoctorOptions = {}): Promise<DoctorCheck[]> {
   const env = opts.env ?? process.env;
   const find = opts.findExecutableFn ?? findExecutable;
@@ -59,9 +109,12 @@ export async function runDoctor(opts: DoctorOptions = {}): Promise<DoctorCheck[]
     { name: "Model API key", status: usableKey ? "ok" : "fail", detail: usableKey ? "set" : "missing, empty, or still the .env.example placeholder" },
     { name: "SONAR_TOKEN", status: env.SONAR_TOKEN?.trim() ? "ok" : "warn", detail: env.SONAR_TOKEN?.trim() ? "set" : "not set; Sonar issues are not sent to agents and the Sonar gate is skipped" },
     toolchainCheck(env, find),
+    morningCallCheck(env),
   ];
 
   if (opts.online) {
+    const call = callConfigFromEnv(env);
+    if (callEnabled(call) && checks.at(-1)?.status === "ok") checks.push(await twilioAccessCheck(call, opts.fetchFn ?? fetch));
     if (!usableKey) {
       checks.push({ name: "Model API access", status: "warn", detail: "not checked because no usable model API key is set" });
     } else {

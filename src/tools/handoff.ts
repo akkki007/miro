@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import type { Logger } from "./log.ts";
 
 /** The Night Shift agents, in the order work flows through them. */
-export const AGENT_ROLES = ["runner", "triage", "detective", "fixer", "gatekeeper", "verifier", "reporter"] as const;
+export const AGENT_ROLES = ["runner", "triage", "detective", "fixer", "gatekeeper", "verifier", "reporter", "caller"] as const;
 export type AgentRole = (typeof AGENT_ROLES)[number];
 
 export interface Handoff {

@@ -5,6 +5,7 @@
 //   node src/cli.ts resume [<run-id>] [--force]
 //   node src/cli.ts status [<run-id>]
 //   node src/cli.ts report [<run-id>]
+//   node src/cli.ts call   [<run-id>] [--again]
 // Shared options: --state-dir <dir> (default .nightshift), --log-dir <dir> (default runs), --reports-dir <dir> (default reports)
 import { existsSync, readdirSync } from "node:fs";
 import { basename, join } from "node:path";
@@ -23,6 +24,9 @@ import { DEFAULT_PRICES, pricesFromEnv } from "./agents/budget.ts";
 import { keepAwake } from "./tools/keepAwake.ts";
 import { formatDoctor, runDoctor } from "./tools/doctor.ts";
 import { alertConfigFromEnv } from "./reporter/webhook.ts";
+import { callConfigFromEnv } from "./reporter/phoneCall.ts";
+import { briefingAudioConfigFromEnv } from "./reporter/briefingAudio.ts";
+import { callNow } from "./workflow/callNow.ts";
 import { resumeNightShift, startNightShift, type NightShiftResult } from "./workflow/nightshift.ts";
 import { isShift, loadCycles, parseInterval, resumeShift, startShift, type ShiftResult } from "./workflow/shift.ts";
 import config from "../nightshift.config.ts";
@@ -37,11 +41,16 @@ const USAGE = `Night Shift: finds, fixes, verifies and gate-checks flaky tests o
   nightshift resume [<run-id>] [--force]
   nightshift status [<run-id>]
   nightshift report [<run-id>]
+  nightshift call   [<run-id>] [--again]
+                    Phone the owner now with the run's spoken briefing (the Morning Call). Once per run;
+                    --again calls a run that was already called.
   nightshift doctor [--online]
 
 Shared options: --state-dir <dir> (default .nightshift), --log-dir <dir> (default runs), --reports-dir <dir> (default reports)
-Without a run id, resume, status and report use the most recent run.
-Set NIGHTSHIFT_WEBHOOK_URL to post a Slack-compatible summary once a hunt's or shift's report is written.`;
+Without a run id, resume, status, report and call use the most recent run.
+Set NIGHTSHIFT_WEBHOOK_URL to post a Slack-compatible summary once a hunt's or shift's report is written.
+Set TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_FROM and NIGHTSHIFT_CALL_TO to phone the owner with a spoken
+briefing once it is written (the Morning Call); --no-call turns that off for one hunt, shift or resume.`;
 
 function budgetOption(value: string | undefined): number | undefined {
   if (value === undefined) return undefined;
@@ -142,6 +151,8 @@ async function main(argv: string[]): Promise<number> {
       "budget-usd": { type: "string" },
       force: { type: "boolean", default: false },
       online: { type: "boolean", default: false },
+      again: { type: "boolean", default: false },
+      "no-call": { type: "boolean", default: false },
       help: { type: "boolean", short: "h", default: false },
     },
   });
@@ -158,6 +169,10 @@ async function main(argv: string[]): Promise<number> {
   const env: DetectionEnv = { stateDir, logDir: values["log-dir"], force: values.force };
   // NIGHTSHIFT_WEBHOOK_URL (optional): one Slack-compatible post when a hunt's or shift's report is written.
   const alert = alertConfigFromEnv(process.env);
+  // TWILIO_* and NIGHTSHIFT_CALL_TO (optional): one Morning Call when a hunt's or shift's report is written.
+  const call = values["no-call"] ? {} : callConfigFromEnv(process.env);
+  // NIGHTSHIFT_BRIEFING_AUDIO=1 (optional): the same briefing as audio, with a player in the report.
+  const briefingAudio = briefingAudioConfigFromEnv(process.env);
   // NIGHTSHIFT_PRICE_INPUT_PER_M / NIGHTSHIFT_PRICE_OUTPUT_PER_M: the model's prices, so the spend cap is real.
   const prices = pricesFromEnv(process.env);
   // A shift keeps the machine awake while it runs (NIGHTSHIFT_KEEP_AWAKE=0 turns that off).
@@ -211,6 +226,8 @@ async function main(argv: string[]): Promise<number> {
           publishIssue: values["publish-issue"],
           fixerBackend: fixerOption(values.fixer),
           alert,
+          call,
+          briefingAudio,
           prices,
           force: values.force,
         },
@@ -241,6 +258,8 @@ async function main(argv: string[]): Promise<number> {
           publishPrs: values["publish-prs"],
           fixerBackend: fixerOption(values.fixer),
           alert,
+          call,
+          briefingAudio,
           prices,
           force: values.force,
           ...awake,
@@ -253,7 +272,7 @@ async function main(argv: string[]): Promise<number> {
       const runId = pickRun();
       if (isShift(stateDir, runId)) {
         return printShiftResult(
-          await resumeShift(runId, { stateDir, logDir: values["log-dir"], reportsDir, fixerBackend: fixerOption(values.fixer), force: values.force, alert, prices, ...awake }),
+          await resumeShift(runId, { stateDir, logDir: values["log-dir"], reportsDir, fixerBackend: fixerOption(values.fixer), force: values.force, alert, call, briefingAudio, prices, ...awake }),
         );
       }
       const paths = runPaths(stateDir, runId);
@@ -264,6 +283,8 @@ async function main(argv: string[]): Promise<number> {
           reportsDir,
           fixerBackend: fixerOption(values.fixer),
           alert,
+          call,
+          briefingAudio,
           prices,
           force: values.force,
         });
@@ -309,6 +330,22 @@ async function main(argv: string[]): Promise<number> {
       if (!existsSync(paths.summary)) throw new Error(`Run "${runId}" has no report yet. Check it with: nightshift status ${runId}`);
       printReport(readJson<DetectionSummary>(paths.summary));
       return 0;
+    }
+    case "call": {
+      const runId = pickRun();
+      const result = await callNow(runId, { stateDir, logDir: values["log-dir"], call, again: values.again });
+      if (result.briefing) console.log(`Briefing for ${runId}:\n  ${result.briefing}\n`);
+      if (result.state === "placed") {
+        console.log(`Calling now (Twilio call ${result.callSid ?? "placed"}). On a trial account, press any key when asked.`);
+        return 0;
+      }
+      if (result.state === "skipped") {
+        console.log(`Not called: ${result.reason}. Use --again to call this run again.`);
+        return 0;
+      }
+      console.error(`The call failed: ${result.error ?? "unknown error"}`);
+      console.error("Check the settings with: nightshift doctor --online");
+      return 1;
     }
     default:
       console.error(`Unknown command "${command}".\n\n${USAGE}`);
