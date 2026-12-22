@@ -16,7 +16,7 @@ _Last updated: Dec 22 (IST), after the green `main` and the first real hunts._
 | 3 | README explains the agents and how to run them | ✅ | `README.md` |
 | 4 | README lists AI tools besides Tirion | ✅ | "AI tools used" section; Tirion row names what Tirion built. Update it if more is built with Tirion |
 | 5 | **Run log: 6+ hours unattended**, with timestamps | ✅ | **`overnight-2` done**: Dec 22 14:02 to 20:59 IST, 10 of 10 cycles over 6 h 57 min on `demo-repo`, `--fixer tirion`, nobody touched it. 6 verified fixes, all held through 45 re-checks (0 regressions), 1 test left for a person, 0 failed cycles, 0 errors. Committed unedited: `runs/overnight-2*.jsonl`, `runs/history.json`, `reports/overnight-2*`. (`overnight-1` stopped at 06:37 IST by a Windows Update restart; kept out of the repo) |
-| 6 | Pull-the-plug test | 🟡 | Real `SIGKILL` tests pass in CI; `a1-check` log survived 4 resumes. Do it live once on camera (and ideally inside the 6h shift) |
+| 6 | Pull-the-plug test | 🟡 | **Done live on Dec 22**: run `plug-1` (`runs/plug-1.jsonl`) was force-killed at 21:14:17 IST with 5 of 12 batches saved; `nightshift resume plug-1` continued from batch 6 and finished. Batches 1 to 5 were not rerun, each batch saved exactly once. Real `SIGKILL` tests also pass in CI, and `a1-check` survived 4 resumes. Only left: show it once in the demo video |
 | 7 | Demo video, 3 minutes or less | 🔒 | Not recorded. Show: Tirion building, agents working, pull-the-plug, Morning Report |
 | 8 | **Built with Tirion** (the main build tool) | 🟡 | `nightshift doctor` built by Tirion (session `sess_01946a4bfbbff36e`, 9m 06s, 20 tool calls, 3 failed, $0.05, model gpt-6-luna), then reviewed and fixed by hand. Build a second feature with Tirion for a stronger story, and show it in the video |
 | 9 | Feedback form on Tirion and Omega | 🔒 | Draft notes below |
@@ -91,6 +91,7 @@ Honest notes from what we actually saw. Add the team's own experience before sen
 
 ## Change log
 
+- Dec 22 21:14 IST: pull-the-plug test `plug-1`: killed mid-run, resumed from its checkpoint, no batch lost or repeated.
 - Dec 22 20:59 IST: `overnight-2` finished (10/10 cycles, 6 h 57 min, 6 fixes held, 0 errors). Logs and reports committed.
 - Dec 22 evening IST: the landing page was merged into the web app (`npm run ui`); `landing/` and its Vercel site removed.
 - Dec 22 14:02 IST: `overnight-2` started (7 h, Tirion fixer, pid 13100).
