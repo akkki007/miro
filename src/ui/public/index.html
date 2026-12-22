@@ -3,69 +3,127 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="theme-color" content="#ffffff" />
-    <title>Miro — add your repo, wake up to proven fixes</title>
+    <meta name="theme-color" content="#1534d3" />
+    <title>miro: add your repo, wake up to proven fixes</title>
     <link rel="icon" type="image/png" href="/img/favicon.png" />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@600;700&family=Inter:opsz,wght@14..32,100..900&display=swap" />
+    <link rel="preload" href="/fonts/newsreader.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="/fonts/schibsted-grotesk.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="stylesheet" href="/app.css" />
+    <script>document.documentElement.classList.add(window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches ? "no-motion" : "js");</script>
     <script src="/app.js" defer></script>
   </head>
   <body>
+    <header class="top" data-top>
+      <div class="top-in">
+        <a class="brand" href="/" aria-label="miro home"><img src="/img/logo.png" width="28" height="28" alt="" /><span>miro</span></a>
+        <nav class="nav" aria-label="Sections">
+          <a href="#repos">Repositories</a>
+          <a href="#services">Tonight's steps</a>
+          <a href="https://github.com/akkki007/miro">GitHub</a>
+        </nav>
+      </div>
+    </header>
+
     <main>
-      <article class="card">
-        <section class="hero">
-          <div class="hero-bg" aria-hidden="true"></div>
-          <div class="hero-guides" aria-hidden="true"></div>
-          <header class="topbar">
-            <a class="brand" href="/" aria-label="Miro home"><img src="/img/logo.png" width="22" height="22" alt="" /><span>miro</span></a>
-            <nav class="nav" aria-label="Sections">
-              <a href="#repos">Repositories</a>
-              <a href="#services">Services</a>
-            </nav>
-          </header>
-          <div class="hero-body">
-            <h1>Add your repo.<em>Wake up to proven fixes.</em></h1>
-            <p class="lede">Point Miro at a project and the night shift takes over. It reruns your tests, finds the ones that fail at random, and fixes them.</p>
-            <p class="sub">Every fix must pass 200 reruns, and fixes that only hide the problem are rejected. You approve the pull requests in the morning.</p>
+      <section class="hero" aria-labelledby="hero-title">
+        <div class="sky" aria-hidden="true"><span class="dawn"></span></div>
+        <div class="hero-in">
+          <div class="hero-copy">
+            <a class="ready" href="#services" data-ready><i class="pip"></i><span data-ready-text>Checking tonight's steps</span></a>
+            <h1 id="hero-title" data-split>Add your repo. <span class="em">Wake up to proven fixes.</span></h1>
+            <p class="lede">
+              Point miro at a project and the night shift takes over. It reruns your tests in shuffled order, finds the ones that fail at
+              random and fixes the cause. Each fix must pass 200 clean reruns before it reaches you.
+            </p>
             <form class="add" id="add-form" autocomplete="off">
-              <input class="field" id="source" name="source" type="text" spellcheck="false" placeholder="https://github.com/you/project  or  /path/to/project" aria-label="Repository URL or local path" required />
+              <svg class="add-icon" viewBox="0 0 20 20" aria-hidden="true"><circle cx="6" cy="4.5" r="2" /><circle cx="6" cy="15.5" r="2" /><circle cx="14" cy="6.5" r="2" /><path d="M6 6.5v7M14 8.5C14 12 10 12 6 13.5" /></svg>
+              <input class="field" id="source" name="source" type="text" spellcheck="false" placeholder="https://github.com/you/repo" aria-label="Repository URL or local path" required />
               <button class="btn-3d" id="add-btn" type="submit"><span>Add repository</span>
-                <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 8h11M9 3.5 13.5 8 9 12.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" /></svg>
+                <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 8h11M9 3.5 13.5 8 9 12.5" /></svg>
               </button>
             </form>
-            <p class="hint">Public https git URLs are cloned for you. Local folders are used in place. Node projects tested with Vitest.</p>
             <p class="error" id="add-error" role="alert" hidden></p>
+            <p class="hint">Public https git URLs are cloned for you. Local folders are used in place.</p>
+            <div class="fw"><span>Works with</span><ul aria-label="Supported test frameworks"><li>Vitest</li><li>Jest</li><li>pytest</li><li>Go test</li><li>JUnit 5</li></ul></div>
           </div>
-        </section>
 
-        <section class="block" id="repos">
-          <p class="eyebrow">Your repositories</p>
-          <h2>Ready for tonight</h2>
-          <div class="stack" id="repo-list" aria-live="polite"></div>
-        </section>
+          <figure class="tonight" data-tonight>
+            <div class="tonight-art">
+              <svg viewBox="0 0 640 410" role="img" aria-label="Tonight's shift drawn as the moon crossing the sky from 23:00 to 07:00. On the way it passes the six steps in order: Detect, Diagnose, Fix, Gatekeeper, Verify and the Morning report.">
+                <defs>
+                  <radialGradient id="halo"><stop offset="0" stop-color="#ffefc6" stop-opacity=".5" /><stop offset="1" stop-color="#ffefc6" stop-opacity="0" /></radialGradient>
+                  <radialGradient id="sunrise" cx=".5" cy="1" r=".5"><stop offset="0" stop-color="#ffd58c" stop-opacity=".75" /><stop offset=".45" stop-color="#ffefc6" stop-opacity=".22" /><stop offset="1" stop-color="#ffefc6" stop-opacity="0" /></radialGradient>
+                  <clipPath id="above"><rect x="-80" y="-80" width="800" height="410" /></clipPath>
+                </defs>
+                <rect class="glow" x="0" y="30" width="640" height="300" fill="url(#sunrise)" />
+                <path class="arc-dots" d="M84 330A236 236 0 0 1 556 330" />
+                <path class="arc-trail" data-trail d="M84 330A236 236 0 0 1 556 330" pathLength="1" />
+                <g clip-path="url(#above)">
+                  <g class="moon" data-moon transform="translate(84 390)"><circle r="46" fill="url(#halo)" /><circle class="disc" r="15" /></g>
+                </g>
+                <line class="horizon" x1="0" y1="330" x2="640" y2="330" />
+                <g class="ground"><line x1="30" y1="348" x2="610" y2="348" /><line x1="90" y1="372" x2="550" y2="372" /><line x1="160" y1="398" x2="480" y2="398" /></g>
+                <g class="st" data-step="detect" text-anchor="end"><circle class="ping" cx="107.4" cy="227.6" r="8" /><circle class="node" cx="107.4" cy="227.6" r="8" /><text x="91" y="233.5">Detect</text></g>
+                <g class="st" data-step="diagnose" text-anchor="end"><circle class="ping" cx="172.9" cy="145.5" r="8" /><circle class="node" cx="172.9" cy="145.5" r="8" /><text x="158" y="141">Diagnose</text></g>
+                <g class="st" data-step="fix" text-anchor="middle"><circle class="ping" cx="267.5" cy="99.9" r="8" /><circle class="node" cx="267.5" cy="99.9" r="8" /><text x="267.5" y="82">Fix</text></g>
+                <g class="st" data-step="gate" text-anchor="middle"><circle class="ping" cx="372.5" cy="99.9" r="8" /><circle class="node" cx="372.5" cy="99.9" r="8" /><text x="372.5" y="82">Gatekeeper</text></g>
+                <g class="st" data-step="verify"><circle class="ping" cx="467.1" cy="145.5" r="8" /><circle class="node" cx="467.1" cy="145.5" r="8" /><text x="482" y="141">Verify</text></g>
+                <g class="st" data-step="report"><circle class="ping" cx="532.6" cy="227.6" r="8" /><circle class="node" cx="532.6" cy="227.6" r="8" /><text x="549" y="225">Morning<tspan x="549" dy="1.15em">report</tspan></text></g>
+                <text class="clock" x="320" y="292" text-anchor="middle" data-clock><tspan data-hh>23</tspan><tspan class="cc">:</tspan><tspan data-mm>00</tspan></text>
+                <text class="clock-l" x="320" y="316" text-anchor="middle">Tonight's shift</text>
+              </svg>
+              <p class="note" data-note>
+                <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5 6.5 11.5 12.5 4.5" /></svg>Morning report ready. Nothing merges without you.
+              </p>
+            </div>
+            <figcaption>
+              <span data-tonight-cap>Six steps, each saved as it finishes.</span>
+              <button type="button" class="replay" data-replay>Replay the night</button>
+            </figcaption>
+          </figure>
+        </div>
+      </section>
 
-        <section class="block" id="services">
-          <p class="eyebrow">Our services</p>
-          <h2>What the night shift does</h2>
-          <p class="sub">Six steps, each one saved as it finishes. If the machine dies mid-run, resume picks up at the last saved step.</p>
-          <div class="services" id="service-list"></div>
-          <p class="partners">Built for the Night Shift hackathon with</p>
-          <div class="tools"><span>Tirion</span><span>Omega</span><span>SonarQube</span><span>Vitest</span><span>TypeScript</span></div>
-        </section>
+      <section class="block" id="repos" aria-labelledby="repos-title">
+        <div class="wrap">
+          <header class="sh" data-reveal>
+            <h2 id="repos-title">Ready for tonight</h2>
+            <p class="count" data-repo-count></p>
+          </header>
+          <div class="stack" id="repo-list"></div>
+        </div>
+      </section>
 
-        <footer>
-          <span class="g" style="top:0;left:35px;width:1px;height:100%"></span>
-          <span class="g" style="top:0;left:50%;width:1px;height:100%;background:#ececec"></span>
-          <span class="g" style="top:0;right:35px;width:1px;height:100%"></span>
-          <span class="g" style="top:129px;left:0;width:100%;height:1px;background:#f2f2f2"></span>
-          <span class="ring"></span><span class="cta-glow"></span>
-          <img class="logo" src="/img/logo.png" width="84" height="84" alt="" />
-          <address>Miro · Night Shift hackathon project.<br />Nothing is ever auto-merged.</address>
-          <p><a href="https://github.com/akkki007/miro">Source code</a><span style="margin:0 7.5px" aria-hidden="true">·</span><a href="https://github.com/akkki007/miro/issues">Report an issue</a></p>
-        </footer>
-      </article>
+      <section class="block" id="services" aria-labelledby="services-title">
+        <div class="wrap">
+          <header class="sh" data-reveal>
+            <div>
+              <h2 id="services-title">What happens tonight</h2>
+              <p class="intro">Six steps, each saved as it finishes. If the machine dies mid-run, resume picks up at the last saved step, and nothing merges without you.</p>
+            </div>
+          </header>
+          <div class="tl">
+            <span class="rail" aria-hidden="true"><i></i></span>
+            <ol class="steps" id="service-list"></ol>
+          </div>
+        </div>
+      </section>
     </main>
+
+    <p class="toast" id="toast" role="status" aria-live="polite"></p>
+
+    <footer class="morning" data-watch>
+      <span class="sun" aria-hidden="true"></span>
+      <div class="wrap">
+        <div class="bye" data-reveal>
+          <h2>See you in the morning.</h2>
+          <p>Start a run before you log off. By breakfast the Morning Report says what was fixed, how each fix was proven and what still needs you.</p>
+        </div>
+        <div class="sign" data-reveal>
+          <p><img src="/img/logo.png" width="22" height="22" alt="" /><b>miro</b>, a Night Shift hackathon project, built with Tirion, Omega and SonarQube. Nothing is ever auto-merged.</p>
+          <p class="links"><a href="https://github.com/akkki007/miro">Source code</a><a href="https://github.com/akkki007/miro/issues">Report an issue</a></p>
+        </div>
+      </div>
+    </footer>
   </body>
 </html>

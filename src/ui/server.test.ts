@@ -37,7 +37,7 @@ async function start(spawned: string[][] = []) {
     } catch {
       json = undefined;
     }
-    return { status: res.status, json, text };
+    return { status: res.status, json, text, type: res.headers.get("content-type") };
   };
   const rawStatus = (path: string, host: string) =>
     new Promise<number>((resolve, reject) => {
@@ -69,6 +69,20 @@ describe("Miro app server", () => {
     const overview = await call("/api/overview");
     expect(overview.json.services.map((s: { id: string }) => s.id)).toEqual(["detect", "diagnose", "fix", "gate", "verify", "report"]);
     expect(overview.json.repos).toEqual([]);
+  });
+
+  test("serves every file the app shell links to, its own fonts included", async () => {
+    const { call } = await start();
+    const page = (await call("/")).text;
+    const links = [...page.matchAll(/(?:href|src)="(\/[^"#]+)"/g)].map((m) => m[1]);
+    expect(links).toEqual(expect.arrayContaining(["/app.css", "/app.js", "/img/logo.png", "/fonts/newsreader.woff2"]));
+    const css = (await call("/app.css")).text;
+    const fonts = [...css.matchAll(/url\("(\/fonts\/[^"]+)"\)/g)].map((m) => m[1]);
+    expect(fonts).toHaveLength(4);
+    for (const path of [...links, ...fonts]) expect((await call(path)).status, path).toBe(200);
+    expect((await call("/fonts/schibsted-grotesk.woff2")).type).toBe("font/woff2");
+    // The app loads nothing from other sites, so it also works offline.
+    expect(page).not.toMatch(/(?:src|href)="https?:\/\/(?!github\.com\/)/);
   });
 
   test("adds a local repo, rejects duplicates and bad input", async () => {

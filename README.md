@@ -103,13 +103,13 @@ npm run flake-check 50   # rerun demo-repo 50 times, print failure rates
 
 ### Miro web app
 
-Add a repository, see what each service does, and run the night shift from the browser:
+Add a repository, see which of the six steps are ready for tonight, and run the night shift from the browser:
 
 ```bash
 npm run ui               # serves http://127.0.0.1:4174 (localhost only)
 ```
 
-Paste a public https git URL (cloned into `.nightshift/repos/`) or a local path, pick *Find only*, *Full hunt* or *Overnight shift* (with its length and the minutes between cycles), and start. Runs are detached CLI processes, so closing the app or restarting the server never interrupts one. The target repo needs one of the supported frameworks (see [Supported test frameworks](#supported-test-frameworks)) with its dependencies installed; the app shows which framework it detected. Code lives in `src/ui/` (server, repo registry, `public/` front end styled like the landing page).
+Paste a public https git URL (cloned into `.nightshift/repos/`) or a local path, pick *Find only*, *Full hunt* or *Overnight shift* (with its length and the minutes between cycles), and start. Runs are detached CLI processes, so closing the app or restarting the server never interrupts one. The target repo needs one of the supported frameworks (see [Supported test frameworks](#supported-test-frameworks)) with its dependencies installed; the app shows which framework it detected. Code lives in `src/ui/` (server, repo registry, `public/` front end in the same design as the landing page and the Morning Report). Its fonts ship in `src/ui/public/fonts/` under the SIL Open Font License, so the app loads nothing from other sites and works offline.
 
 ### CLI commands
 
