@@ -92,7 +92,7 @@ test("transient diagnosis failure is retried on resume, and fixes can be handed 
   });
 
   expect(tirionCalls).toHaveLength(1);
-  expect(tirionCalls[0]?.[1]).toBe("--prompt");
+  expect(tirionCalls[0]).toEqual(expect.arrayContaining(["--prompt", "--access", "workspace", "fail-on-ask"]));
   expect(second.fixed).toBe(1);
   expect(second.unresolved).toBe(0);
 
