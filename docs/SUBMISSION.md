@@ -47,7 +47,7 @@ _Last updated: Dec 22 (IST), after the green `main` and the first real hunts._
 
 | Field | Status | Notes |
 |---|---|---|
-| Link to the morning report | 🟡 | Reports are generated per run (`reports/<id>.html`). Use the one from the 6h shift. It already has a "what went wrong" section: keep it honest. Link must be reachable, so commit it |
+| Link to the morning report | 🟡 | Reports are generated per run (`reports/<id>.html`). Use the one from the 6h shift. It already has a "what went wrong" section: keep it honest. Link must be reachable, so commit it. A reachable link exists already: the landing page serves the a1-check report at `/report/` (copied into `landing/report/index.html`). Copy the 6h shift's report there once it is committed |
 
 ### Part 3: Feedback (both required)
 

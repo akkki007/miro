@@ -4,7 +4,8 @@
   "private": true,
   "description": "Landing page for Miro, the Night Shift flaky-test hunter: static HTML, Tailwind CSS and vanilla JS.",
   "scripts": {
-    "build": "rm -rf dist && mkdir -p dist/assets && cp index.html dist/ && cp -r js img dist/ && tailwindcss -i src/input.css -o dist/assets/styles.css --minify",
+    "build": "rm -rf dist && mkdir -p dist/assets && cp index.html dist/ && cp -r js img report dist/ && tailwindcss -i src/input.css -o dist/assets/styles.css --minify",
+    "art": "node tools/iso.mjs",
     "dev": "tailwindcss -i src/input.css -o dist/assets/styles.css --watch",
     "preview": "npm run build && npx --yes serve@14 dist -l 4173"
   },

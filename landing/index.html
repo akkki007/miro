@@ -3,11 +3,11 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="theme-color" content="#ffffff" />
-    <title>Miro — flaky tests, fixed overnight</title>
+    <meta name="theme-color" content="#03050d" />
+    <title>miro · flaky tests found at night, fixed by morning</title>
     <meta
       name="description"
-      content="Miro is a team of AI agents that reruns your test suite overnight, finds the flaky tests, fixes them and proves every fix before you wake up."
+      content="miro reruns your test suite in shuffled order while you sleep, finds the tests that fail at random, fixes what causes them and proves every fix with clean reruns. Nothing is merged until you say so."
     />
     <link rel="icon" type="image/png" sizes="64x64" href="/img/favicon.png" />
     <link rel="apple-touch-icon" href="/img/apple-touch-icon.png" />
@@ -15,149 +15,415 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
       rel="stylesheet"
-      href="https://fonts.googleapis.com/css2?family=Figtree:wght@600;700&family=Inter:opsz,wght@14..32,100..900&display=swap"
+      href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500&family=Inter+Tight:wght@300;400;500&family=Inter:opsz,wght@14..32,400..600&display=swap"
     />
     <link rel="stylesheet" href="/assets/styles.css" />
     <script src="/js/main.js" defer></script>
   </head>
 
-  <body class="bg-white text-ink antialiased">
+  <body>
+    <a class="skip" href="#how">Skip to content</a>
 
-    <main
-      class="min-h-screen bg-white px-4 pt-[86px] pb-[107px] [--gutter:70.6px] max-sm:px-3 max-sm:pt-6 max-sm:pb-12 max-sm:[--gutter:24px]"
-    >
-      <article
-        class="card-shadow relative isolate mx-auto w-full max-w-[600px] overflow-hidden rounded-[20px] bg-surface max-sm:rounded-2xl"
-      >
-        <!-- Hero -->
-        <section class="relative h-[464px] border-b border-line max-sm:h-auto max-sm:pb-10">
-          <div class="hero-bg pointer-events-none absolute inset-x-0 top-0 h-[340px]" aria-hidden="true"></div>
-          <div class="hero-guides pointer-events-none absolute inset-x-0 top-0 h-[250px]" aria-hidden="true"></div>
+    <!-- ============ Night: the hero ============ -->
+    <header class="night">
+      <div class="night-sky" aria-hidden="true"></div>
 
-          <header class="relative flex h-12 items-center justify-center">
-            <a class="focus-ring -ml-[0.5px] mt-[2.5px] inline-flex items-center gap-[7px] text-white no-underline" href="/" aria-label="Miro home">
-              <img class="block size-[22px] rounded-full ring-1 ring-white/20" src="/img/logo.png" width="22" height="22" alt="" />
-              <span class="-translate-y-px font-brand text-[19.5px] leading-none font-semibold tracking-[-0.02em]">miro</span>
-            </a>
-          </header>
+      <nav class="nav frame" aria-label="Main">
+        <a class="nav-brand" href="/" aria-label="miro home">
+          <img src="/img/logo.png" width="26" height="26" alt="" />
+          <span>miro</span>
+        </a>
+        <ul class="nav-links">
+          <li><a href="#how">How it works</a></li>
+          <li><a href="#report">Morning Report</a></li>
+          <li><a href="#gatekeeper">Anti-cheat</a></li>
+          <li><a href="#frameworks">Frameworks</a></li>
+        </ul>
+        <div class="nav-actions">
+          <a class="btn btn-dark" href="https://github.com/akkki007/miro" data-link="repo">GitHub</a>
+          <a class="btn btn-light" href="#run-it">Run it tonight</a>
+        </div>
+      </nav>
 
-          <div class="relative pr-[calc(var(--gutter)_+_1.4px)] pl-(--gutter)">
-            <h1
-              class="mt-[44.8px] text-[28px] leading-[31.3px] font-normal tracking-[-0.041em] text-white [font-variation-settings:'opsz'_32] max-sm:text-2xl max-sm:leading-7"
-            >
-              <span class="block whitespace-nowrap max-sm:whitespace-normal">Your flaky tests, fixed overnight.</span>
-              <span class="block whitespace-nowrap text-[#b9dbff] max-sm:whitespace-normal">Every fix proven by 200 reruns.</span>
-            </h1>
-
-            <p class="mt-[86.75px] text-[15px] leading-[22.7px] tracking-[-0.0087em] text-ink max-sm:mt-[72px]">
-              Miro is a team of AI agents that works the night shift on your test suite. It reruns your tests hundreds of
-              times, finds the ones that fail at random, and fixes them.
-            </p>
-            <p class="mt-[14.25px] text-[14px] leading-[22.7px] tracking-[-0.0085em] text-ink-2">
-              Every fix must pass 200 reruns, and fixes that only hide the problem are rejected. You approve the pull requests in the morning.
-            </p>
-
-            <a
-              class="btn-3d group focus-ring mt-[21.7px] inline-flex h-[34px] items-center gap-[9px] rounded-[9px] border border-[#306bca] pt-0 pr-3 pb-[2.5px] pl-[14px] text-[12px] leading-[normal] font-medium tracking-[0.005em] text-white no-underline"
-              href="https://github.com/akkki007/miro"
-              data-link="repo"
-            >
-              <span>View on GitHub</span>
-              <svg class="block size-[13px] flex-none transition-transform duration-150 group-hover:translate-x-0.5" viewBox="0 0 16 16" aria-hidden="true">
-                <path d="M2.5 8h11M9 3.5 13.5 8 9 12.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" />
-              </svg>
-            </a>
-          </div>
-        </section>
-
-        <!-- Customer impact -->
-        <section class="relative h-[421px] pt-[43.7px] max-sm:h-auto max-sm:pb-10">
-          <div class="relative pr-[calc(var(--gutter)_+_1.4px)] pl-(--gutter)">
-            <h2 class="text-[20px] leading-[26px] font-normal tracking-[-0.014em] text-[#1c1c1e] [font-variation-settings:'opsz'_28]">
-              What the night shift caught in our demo repo
-            </h2>
-            <p class="mt-[14px] text-[14px] leading-[22.7px] tracking-[-0.0085em] text-ink-2">
-              We planted <strong class="font-medium text-[#2a2a2c]">7</strong> flaky tests among
-              <strong class="font-medium text-[#2a2a2c]">23</strong> stable ones. Fifty shuffled reruns caught every one, with no false alarms.
-            </p>
-
-            <div class="relative mt-[23.3px]">
-              <div class="stats-glow pointer-events-none absolute -top-[34px] -left-10 h-[160px] w-[300px] opacity-55 blur-[14px]" aria-hidden="true"></div>
-              <dl class="stats-shadow relative m-0 grid h-[120.5px] grid-cols-[1fr_1px_1fr] rounded-[14px] bg-white max-sm:h-auto max-sm:grid-cols-1">
-                <div class="m-0 px-[22px] pt-[18.8px] max-sm:pb-[18px]">
-                  <dt class="flex items-center text-[28px] leading-9 font-[450] tracking-[-0.011em] whitespace-nowrap text-[#1c1c1e] [font-variation-settings:'opsz'_32]">7 of 7</dt>
-                  <dd class="mt-[1.7px] text-[14px] leading-[22px] tracking-[-0.01em] text-[#3b3a3f]">planted flaky tests caught</dd>
-                </div>
-                <div class="mt-5 mb-[22px] bg-[#ececec] max-sm:mx-[22px] max-sm:my-0 max-sm:h-px" aria-hidden="true"></div>
-                <div class="m-0 px-[22px] pt-[18.8px] max-sm:pb-[18px]">
-                  <dt class="flex items-center text-[28px] leading-9 font-[450] tracking-[-0.011em] whitespace-nowrap text-[#1c1c1e] [font-variation-settings:'opsz'_32]">8–30%</dt>
-                  <dd class="mt-[1.7px] text-[14px] leading-[22px] tracking-[-0.01em] text-[#3b3a3f]">how often those tests failed</dd>
-                  <dd class="mt-[5px] text-[10.5px] leading-4 text-[#727274]">Demo repo, 50 shuffled reruns</dd>
-                </div>
-              </dl>
-            </div>
-
-            <p class="mt-[43.25px] text-center text-[10.5px] leading-4 tracking-[0.006em] text-ink-3">Built for the Night Shift hackathon with</p>
-
-            <!-- Tool names as plain text. -->
-            <div
-              class="mt-[21.7px] flex h-5 items-center justify-between pr-[7px] pl-[7.5px] text-[13.5px] leading-none font-semibold tracking-[-0.02em] text-[#4a494e] max-sm:h-auto max-sm:flex-wrap max-sm:justify-center max-sm:gap-x-6 max-sm:gap-y-4"
-            >
-              <span>Tirion</span>
-              <span>Omega</span>
-              <span>SonarQube</span>
-              <span>Vitest</span>
-              <span>TypeScript</span>
-            </div>
-          </div>
-        </section>
-
-        <!-- Footer -->
-        <footer class="relative h-[299px] border-t border-[#e9e9e9] bg-white max-sm:h-[260px]">
-          <div class="pointer-events-none absolute inset-x-0 -top-px bottom-0 overflow-hidden" aria-hidden="true">
-            <span class="absolute top-0 left-[calc(35/600*100%)] block h-full w-px bg-[#efefef]"></span>
-            <span class="absolute top-0 left-1/2 block h-full w-px bg-[#ececec]"></span>
-            <span class="absolute top-0 left-[calc(565/600*100%)] block h-full w-px bg-[#efefef]"></span>
-            <span class="absolute top-0 left-[calc(370.6/600*100%)] block h-[130px] w-px bg-[#f1f1f1] max-sm:hidden"></span>
-            <span class="absolute top-0 left-[calc(435.3/600*100%)] block h-[130px] w-px bg-[#f1f1f1] max-sm:hidden"></span>
-            <span class="absolute top-0 left-[calc(500/600*100%)] block h-[130px] w-px bg-[#f1f1f1] max-sm:hidden"></span>
-            <span class="absolute top-[65.5px] left-1/2 block h-px w-[calc(265/600*100%)] bg-[#f0f0f0] max-sm:hidden"></span>
-            <span class="absolute top-[129.5px] left-0 block h-px w-full bg-[#f2f2f2] max-sm:top-[110px]"></span>
-            <span class="absolute top-[264px] left-0 block h-px w-full bg-[#ececec] max-sm:top-[236px]"></span>
-            <span class="absolute top-0 left-[calc(35/600*100%)] aspect-square w-[calc(265/600*100%)] -translate-y-1/2 rounded-full border border-dashed border-[#e6e6e6]"></span>
-            <span class="cta-glow absolute top-[18px] left-[calc(167.5/600*100%_-_65px)] size-[130px] rounded-full opacity-55 blur-[6px]"></span>
-            <span class="absolute top-[127.5px] left-[calc(50%_-_2px)] size-[5px] rounded-[1px] bg-[#dcdcdc] max-sm:hidden"></span>
-            <img class="absolute top-[146px] left-[calc(432.5/600*100%_-_52px)] block size-[104px] rounded-full opacity-90 max-sm:hidden" src="/img/logo.png" width="104" height="104" alt="" />
-          </div>
-
-          <a
-            class="btn-outline focus-ring absolute top-[50px] left-[calc(167.5/600*100%)] inline-flex h-[30px] w-[89px] -translate-x-1/2 items-center justify-center rounded-[6px] bg-white text-[11.5px] leading-[normal] font-medium tracking-[0.0075em] text-[#1d1d1f] no-underline max-sm:top-10"
-            href="https://github.com/akkki007/miro#run-it"
-            data-link="getStarted"
-            >Get started</a
-          >
-
-          <address class="absolute top-[161px] left-(--gutter) text-[11px] leading-[15.85px] tracking-[-0.009em] text-[#86868a] not-italic max-sm:top-[136px]">
-            Miro · Night Shift hackathon project.<br />
-            Detection works today.<br />
-            Fixing and review are in progress.
-          </address>
-          <p class="absolute top-[215.1px] left-(--gutter) text-[11px] leading-4 tracking-[0.005em] text-[#77767c] max-sm:top-[192px]">
-            <a
-              class="focus-ring underline decoration-[rgb(110_109_115/0.6)] decoration-[0.7px] underline-offset-[2.5px] hover:text-[#1d1d1f]"
-              href="https://github.com/akkki007/miro"
-              data-link="repo"
-              >Source code</a
-            ><span class="mx-[7.5px]" aria-hidden="true">·</span
-            ><a
-              class="focus-ring underline decoration-[rgb(110_109_115/0.6)] decoration-[0.7px] underline-offset-[2.5px] hover:text-[#1d1d1f]"
-              href="https://github.com/akkki007/miro/issues"
-              data-link="issues"
-              >Report an issue</a
-            >
+      <div class="hero frame">
+        <div class="hero-copy">
+          <p class="chips">
+            <span class="badge">Open source · MIT</span>
+            <span class="status"><span class="muted">Status</span><i aria-hidden="true"></i>On the night shift</span>
           </p>
-        </footer>
-      </article>
+          <h1>
+            <span class="dim">Your flaky tests,</span>
+            <span>fixed by morning.</span>
+          </h1>
+          <p class="lede">
+            miro reruns your test suite in shuffled order while you sleep, finds the tests that fail at random, fixes what causes them
+            and proves every fix with clean reruns. Nothing is merged until you say so.
+          </p>
+          <div class="cta">
+            <a class="btn-split" href="#run-it"><span>Run it tonight</span><span class="arrow" aria-hidden="true">→</span></a>
+            <a class="link-light" href="/report/">Read a real Morning Report <span aria-hidden="true">→</span></a>
+          </div>
+        </div>
+
+        <div class="hero-visual">
+<!-- hero-art:start -->
+<svg class="hero-art" viewBox="-289.79 -202 579.58 496" role="img" aria-label="A glowing slab, the test suite, with 20 run dots on top, 8 of them red. Above it floats a glass plane with 20 dots that light up green: after the fix, 20 of 20 reruns passed.">
+<defs>
+  <linearGradient id="hs-top" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#6f88ff" stop-opacity=".95"/><stop offset=".55" stop-color="#3f5cff" stop-opacity=".92"/><stop offset="1" stop-color="#9fb4ff" stop-opacity=".95"/></linearGradient>
+  <linearGradient id="hs-left" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4a63ff"/><stop offset="1" stop-color="#1f33c9"/></linearGradient>
+  <linearGradient id="hs-right" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#7d93ff"/><stop offset="1" stop-color="#3349e6"/></linearGradient>
+  <radialGradient id="hs-glow"><stop offset="0" stop-color="#9db2ff" stop-opacity=".75"/><stop offset=".55" stop-color="#4d6bff" stop-opacity=".28"/><stop offset="1" stop-color="#2440ff" stop-opacity="0"/></radialGradient>
+  <filter id="hs-blur" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="2.2"/></filter>
+</defs>
+<polygon points="0,-70 337.75,125 0,320 -337.75,125" class="guide"/>
+<polygon points="0,-150 476.31,125 0,400 -476.31,125" class="guide faint"/>
+<ellipse cx="0" cy="135" rx="312.5" ry="155" fill="url(#hs-glow)"/>
+<g class="slab">
+<polygon points="-216.51,95 0,220 0,250 -216.51,125" fill="url(#hs-left)"/>
+<polygon points="216.51,95 0,220 0,250 216.51,125" fill="url(#hs-right)"/>
+<polygon points="0,-30 216.51,95 0,220 -216.51,95" fill="url(#hs-top)" class="slab-top"/>
+<polygon points="0,-30 216.51,95 0,220 -216.51,95" fill="none" class="rim"/>
+<line x1="-216.51" y1="95" x2="0" y2="220" class="edge"/>
+<line x1="216.51" y1="95" x2="0" y2="220" class="edge"/>
+<line x1="0" y1="220" x2="0" y2="250" class="edge"/>
+<ellipse cx="-11.26" cy="18.5" rx="8.82" ry="5.09" class="run" style="--i:0"/><ellipse cx="24.68" cy="39.25" rx="8.82" ry="5.09" class="run f" style="--i:1"/><ellipse cx="60.62" cy="60" rx="8.82" ry="5.09" class="run" style="--i:2"/><ellipse cx="96.56" cy="80.75" rx="8.82" ry="5.09" class="run f" style="--i:3"/><ellipse cx="132.5" cy="101.5" rx="8.82" ry="5.09" class="run f" style="--i:4"/><ellipse cx="-51.96" cy="42" rx="8.82" ry="5.09" class="run" style="--i:5"/><ellipse cx="-16.02" cy="62.75" rx="8.82" ry="5.09" class="run" style="--i:6"/><ellipse cx="19.92" cy="83.5" rx="8.82" ry="5.09" class="run" style="--i:7"/><ellipse cx="55.86" cy="104.25" rx="8.82" ry="5.09" class="run f" style="--i:8"/><ellipse cx="91.8" cy="125" rx="8.82" ry="5.09" class="run" style="--i:9"/><ellipse cx="-92.66" cy="65.5" rx="8.82" ry="5.09" class="run f" style="--i:10"/><ellipse cx="-56.72" cy="86.25" rx="8.82" ry="5.09" class="run" style="--i:11"/><ellipse cx="-20.78" cy="107" rx="8.82" ry="5.09" class="run f" style="--i:12"/><ellipse cx="15.16" cy="127.75" rx="8.82" ry="5.09" class="run" style="--i:13"/><ellipse cx="51.1" cy="148.5" rx="8.82" ry="5.09" class="run f" style="--i:14"/><ellipse cx="-133.37" cy="89" rx="8.82" ry="5.09" class="run" style="--i:15"/><ellipse cx="-97.43" cy="109.75" rx="8.82" ry="5.09" class="run" style="--i:16"/><ellipse cx="-61.49" cy="130.5" rx="8.82" ry="5.09" class="run" style="--i:17"/><ellipse cx="-25.55" cy="151.25" rx="8.82" ry="5.09" class="run f" style="--i:18"/><ellipse cx="10.39" cy="172" rx="8.82" ry="5.09" class="run" style="--i:19"/>
+<text transform="matrix(0.87 0.5 0 1 -202.65 121)" class="lbl">TEST SUITE · 30 TESTS</text>
+<text transform="matrix(0.87 -0.5 0 1 13.86 230)" class="lbl">BEFORE · 8 OF 20 FAILED</text>
+</g>
+<line x1="0" y1="-30" x2="0" y2="-180" class="pillar"/><line x1="216.51" y1="95" x2="216.51" y2="-55" class="pillar"/><line x1="0" y1="220" x2="0" y2="70" class="pillar"/><line x1="-216.51" y1="95" x2="-216.51" y2="-55" class="pillar"/>
+<g class="float">
+<polygon points="0,-180 216.51,-55 0,70 -216.51,-55" class="glass"/>
+<polygon points="0,-180 216.51,-55 0,70 -216.51,-55" class="glass-rim"/>
+<ellipse cx="-11.26" cy="-131.5" rx="8.82" ry="5.09" class="proof" style="--i:0"/><ellipse cx="24.68" cy="-110.75" rx="8.82" ry="5.09" class="proof" style="--i:1"/><ellipse cx="60.62" cy="-90" rx="8.82" ry="5.09" class="proof" style="--i:2"/><ellipse cx="96.56" cy="-69.25" rx="8.82" ry="5.09" class="proof" style="--i:3"/><ellipse cx="132.5" cy="-48.5" rx="8.82" ry="5.09" class="proof" style="--i:4"/><ellipse cx="-51.96" cy="-108" rx="8.82" ry="5.09" class="proof" style="--i:5"/><ellipse cx="-16.02" cy="-87.25" rx="8.82" ry="5.09" class="proof" style="--i:6"/><ellipse cx="19.92" cy="-66.5" rx="8.82" ry="5.09" class="proof" style="--i:7"/><ellipse cx="55.86" cy="-45.75" rx="8.82" ry="5.09" class="proof" style="--i:8"/><ellipse cx="91.8" cy="-25" rx="8.82" ry="5.09" class="proof" style="--i:9"/><ellipse cx="-92.66" cy="-84.5" rx="8.82" ry="5.09" class="proof" style="--i:10"/><ellipse cx="-56.72" cy="-63.75" rx="8.82" ry="5.09" class="proof" style="--i:11"/><ellipse cx="-20.78" cy="-43" rx="8.82" ry="5.09" class="proof" style="--i:12"/><ellipse cx="15.16" cy="-22.25" rx="8.82" ry="5.09" class="proof" style="--i:13"/><ellipse cx="51.1" cy="-1.5" rx="8.82" ry="5.09" class="proof" style="--i:14"/><ellipse cx="-133.37" cy="-61" rx="8.82" ry="5.09" class="proof" style="--i:15"/><ellipse cx="-97.43" cy="-40.25" rx="8.82" ry="5.09" class="proof" style="--i:16"/><ellipse cx="-61.49" cy="-19.5" rx="8.82" ry="5.09" class="proof" style="--i:17"/><ellipse cx="-25.55" cy="1.25" rx="8.82" ry="5.09" class="proof" style="--i:18"/><ellipse cx="10.39" cy="22" rx="8.82" ry="5.09" class="proof" style="--i:19"/>
+<text transform="matrix(0.87 0.5 -0.87 0.5 22.52 -177)" class="lbl">AFTER THE FIX</text>
+<text transform="matrix(0.87 -0.5 0.87 0.5 -211.31 -68)" class="lbl">20 OF 20 PASSED</text>
+</g>
+</svg>
+<!-- hero-art:end -->
+        </div>
+      </div>
+
+      <div class="works frame">
+        <p class="mono-label">Works with</p>
+        <ul aria-label="Supported test frameworks">
+          <li>Vitest</li>
+          <li>Jest</li>
+          <li>pytest</li>
+          <li>Go test</li>
+          <li>JUnit 5</li>
+        </ul>
+      </div>
+    </header>
+
+    <main>
+      <!-- ============ How it works ============ -->
+      <section class="dawn" id="how" aria-labelledby="how-title">
+        <div class="frame">
+          <div class="head">
+            <h2 id="how-title"><span>Built for the tests</span> <span class="blue">that pass, until they don't.</span></h2>
+            <p class="sub">A flaky test fails now and then, so nobody catches it in the act during the day. miro has all night, and does the slow, careful part.</p>
+          </div>
+
+          <ol class="steps">
+            <li>
+              <p class="mono-label">Step 01</p>
+              <img src="/img/step-1.svg" width="240" height="200" alt="" loading="lazy" />
+              <h3>Rerun until it slips</h3>
+              <p>The whole suite runs again and again in shuffled orders. Each order has a fixed seed, so every failure can be replayed exactly.</p>
+            </li>
+            <li>
+              <p class="mono-label">Step 02</p>
+              <img src="/img/step-2.svg" width="240" height="200" alt="" loading="lazy" />
+              <h3>Trace the real cause</h3>
+              <p>The Detective reads the failing orders and the code, then names the cause: shared state, a missing await, a race, an unseeded random.</p>
+            </li>
+            <li>
+              <p class="mono-label">Step 03</p>
+              <img src="/img/step-3.svg" width="240" height="200" alt="" loading="lazy" />
+              <h3>Fix it, no shortcuts</h3>
+              <p>The Fixer changes as little as it can, in a copy of your repo. The Gatekeeper turns away skips, sleeps, retries and weaker assertions.</p>
+            </li>
+            <li>
+              <p class="mono-label">Step 04</p>
+              <img src="/img/step-4.svg" width="240" height="200" alt="" loading="lazy" />
+              <h3>Prove it, then ask you</h3>
+              <p>The fixed test reruns 20 to 200 times, including the orders that failed before. The fix then waits on its own branch for your review.</p>
+            </li>
+          </ol>
+
+          <a class="more" href="https://github.com/akkki007/miro#how-it-works" data-link="how">How it works, step by step <span aria-hidden="true">→</span></a>
+        </div>
+      </section>
+
+      <!-- ============ The Morning Report ============ -->
+      <section class="morning" id="report" aria-labelledby="report-title">
+        <div class="frame">
+          <div class="head">
+            <h2 id="report-title"><span>Wake up to a report,</span> <span class="blue">not a red build.</span></h2>
+            <p class="sub">One page that says what broke, what was fixed and how we know the fix holds. Everything below comes from one real night on our demo repo.</p>
+            <a class="more" href="/report/">Open the full report <span aria-hidden="true">→</span></a>
+          </div>
+
+          <div class="cards">
+            <!-- Before and after -->
+            <article class="ui-card proof-card" aria-label="Before and after, one dot per run">
+              <header>
+                <span class="ui-icon" aria-hidden="true"><svg viewBox="0 0 16 16"><circle cx="4" cy="8" r="2"/><circle cx="8" cy="8" r="2"/><circle cx="12" cy="8" r="2"/></svg></span>
+                <h3>Before and after</h3>
+                <span class="ui-meta">one dot per run</span>
+              </header>
+              <div class="pc-cols" aria-hidden="true"><span></span><span>Before the fix</span><span>After</span></div>
+              <ul class="pc-rows">
+                <li>
+                  <span class="pc-name">cart holds a single book<small>Shared concurrent state</small></span>
+                  <span class="dots" role="img" aria-label="8 of 20 runs failed"><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
+                  <span class="dots after" role="img" aria-label="20 of 20 reruns passed"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
+                </li>
+                <li>
+                  <span class="pc-name">saved user can be read back<small>Missing await</small></span>
+                  <span class="dots" role="img" aria-label="4 of 20 runs failed"><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
+                  <span class="dots after" role="img" aria-label="20 of 20 reruns passed"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
+                </li>
+                <li>
+                  <span class="pc-name">status service becomes ready after connecting<small>Timing race</small></span>
+                  <span class="dots" role="img" aria-label="3 of 20 runs failed"><i class="f"></i><i class="f"></i><i class="f"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
+                  <span class="dots after" role="img" aria-label="20 of 20 reruns passed"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
+                </li>
+                <li>
+                  <span class="pc-name">discounted order total is always positive<small>Unseeded randomness</small></span>
+                  <span class="dots" role="img" aria-label="2 of 20 runs failed"><i class="f"></i><i class="f"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
+                  <span class="dots after" role="img" aria-label="20 of 20 reruns passed"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
+                </li>
+                <li class="open">
+                  <span class="pc-name">background job completes<small>Polling timeout</small></span>
+                  <span class="dots" role="img" aria-label="7 of 20 runs failed"><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
+                  <span class="pill fail">Needs you</span>
+                </li>
+              </ul>
+            </article>
+
+            <!-- The night -->
+            <article class="ui-card night-card" aria-label="The night, hand-off by hand-off">
+              <header>
+                <span class="ui-icon" aria-hidden="true"><svg viewBox="0 0 16 16"><rect x="2" y="3" width="7" height="2.4" rx="1.2"/><rect x="5" y="7" width="9" height="2.4" rx="1.2"/><rect x="3" y="11" width="5" height="2.4" rx="1.2"/></svg></span>
+                <h3>The night, hand-off by hand-off</h3>
+                <span class="ui-meta">1 h 50 min</span>
+              </header>
+              <div class="tl" role="img" aria-label="Timeline of the run. Detection first, then a crash stopped the run for 1 hour 11 minutes and later for 8 minutes. After each resume the agents carried on; the cart fix spent the longest time in verification, and the others were fixed in the last minutes.">
+                <div class="tl-rows">
+                  <div class="tl-row"><span class="tl-lbl">Detection</span><span class="tl-track"><i class="r-runner" style="left:0%;width:4.54%"></i></span></div>
+                  <div class="tl-row"><span class="tl-lbl">cart holds a single book</span><span class="tl-track"><i class="r-detective" style="left:13.1%;width:1.3%"></i><i class="r-fixer" style="left:32.52%;width:.5%"></i><i class="r-verifier" style="left:32.91%;width:57.07%"></i><b class="end pass" style="left:89.98%"></b></span></div>
+                  <div class="tl-row"><span class="tl-lbl">background job completes</span><span class="tl-track"><i class="r-triage" style="left:13.1%;width:1.31%"></i><i class="r-detective" style="left:14.41%;width:.6%"></i><i class="r-fixer" style="left:90.28%;width:.6%"></i><i class="r-gatekeeper" style="left:90.83%;width:.5%"></i><i class="r-verifier" style="left:91.2%;width:.5%"></i><b class="end fail" style="left:91.7%"></b></span></div>
+                  <div class="tl-row"><span class="tl-lbl">saved user can be read back</span><span class="tl-track"><i class="r-triage" style="left:13.1%;width:1.86%"></i><i class="r-detective" style="left:14.95%;width:.6%"></i><i class="r-verifier" style="left:92.1%;width:2.77%"></i><b class="end pass" style="left:94.87%"></b></span></div>
+                  <div class="tl-row"><span class="tl-lbl">default theme is light</span><span class="tl-track"><i class="r-triage" style="left:13.1%;width:2.48%"></i><i class="r-detective" style="left:15.58%;width:.54%"></i><i class="r-verifier" style="left:95.24%;width:1.31%"></i><b class="end pass" style="left:96.55%"></b></span></div>
+                  <div class="tl-row"><span class="tl-lbl">status service becomes ready after connecting</span><span class="tl-track"><i class="r-triage" style="left:13.1%;width:3.03%"></i><i class="r-detective" style="left:16.13%;width:.44%"></i><i class="r-verifier" style="left:96.96%;width:1.35%"></i><b class="end pass" style="left:98.3%"></b></span></div>
+                  <div class="tl-over" aria-hidden="true">
+                    <span class="tl-gap" style="left:4.55%;width:8%"></span>
+                    <span class="tl-gap" style="left:17.09%;width:8%"></span>
+                    <span class="tl-resume" style="left:13.1%"></span>
+                    <span class="tl-resume" style="left:25.13%"></span>
+                    <span class="tl-resume" style="left:28.17%"></span>
+                    <span class="tl-resume" style="left:32.23%"></span>
+                  </div>
+                </div>
+              </div>
+              <p class="tl-legend" aria-hidden="true">
+                <span><i class="r-runner"></i>Runner</span><span><i class="r-triage"></i>Triage</span><span><i class="r-detective"></i>Detective</span><span><i class="r-fixer"></i>Fixer</span><span><i class="r-gatekeeper"></i>Gatekeeper</span><span><i class="r-verifier"></i>Verifier</span><span><i class="gp"></i>Stopped</span><span><i class="rs"></i>Resumed</span>
+              </p>
+              <p class="ui-foot">Killed 4 times, once for 1 h 11 min. Each time it picked up from the last checkpoint, and no rerun was counted twice.</p>
+            </article>
+
+            <!-- The digest -->
+            <article class="ui-card digest" aria-label="Morning report digest">
+              <header>
+                <span class="ui-icon" aria-hidden="true"><svg viewBox="0 0 16 16"><rect x="3" y="2" width="10" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M5.5 6h5M5.5 8.5h5M5.5 11h3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></span>
+                <h3>Good morning</h3>
+                <span class="ui-meta">a1-check</span>
+              </header>
+              <p class="dg-head">6 of 7 fixed and proven</p>
+              <ul class="dg-list">
+                <li>
+                  <p><b>cart holds a single book</b><span class="pill pass">Fixed</span></p>
+                  <p>Two tests shared one cart. Each now makes its own. Fixed the pen test too.</p>
+                  <p class="dg-meta">20 / 20 reruns · reviewer 98%</p>
+                </li>
+                <li>
+                  <p><b>saved user can be read back</b><span class="pill pass">Fixed</span></p>
+                  <p>The save was never awaited; a 10 ms sleep hid it most of the time.</p>
+                  <p class="dg-meta">20 / 20 reruns · reviewer 99%</p>
+                </li>
+                <li>
+                  <p><b>default theme is light</b><span class="pill pass">Fixed</span></p>
+                  <p>Dark mode leaked in from the test that ran before it.</p>
+                  <p class="dg-meta">20 / 20 reruns · reviewer 95%</p>
+                </li>
+                <li>
+                  <p><b>background job completes</b><span class="pill fail">Needs you</span></p>
+                  <p>Three tries. The Gatekeeper blocked one; two failed their reruns.</p>
+                  <p class="dg-meta">3 attempts · nothing merged</p>
+                </li>
+              </ul>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============ One real night, in numbers ============ -->
+      <section class="numbers" aria-labelledby="numbers-title">
+        <div class="frame">
+          <p class="mono-label" id="numbers-title">One real night · run a1-check</p>
+          <dl class="figs">
+            <div><dt>Flaky tests fixed and proven</dt><dd>6 <small>of 7</small></dd></div>
+            <div><dt>Clean reruns, for every fix</dt><dd>20 <small>of 20</small></dd></div>
+            <div><dt>Model spend for the whole night</dt><dd>$0.0066</dd></div>
+            <div><dt>Crashes survived, no work lost</dt><dd>4</dd></div>
+          </dl>
+          <p class="figs-note">Our demo repo: 30 tests, 7 of them written to fail at random. 1 h 50 min on shift, 147 suite reruns, 22 model calls.</p>
+        </div>
+      </section>
+
+      <!-- ============ The Gatekeeper ============ -->
+      <section class="gate" id="gatekeeper" aria-labelledby="gate-title">
+        <div class="gate-sky" aria-hidden="true"></div>
+        <div class="frame">
+          <div class="head">
+            <h2 id="gate-title"><span class="dim">A fix that hides the problem</span> <span>never gets through.</span></h2>
+            <p class="sub">Every change passes three checks before it reaches a branch. A rejected change goes back to the Fixer with the reason, and tries again.</p>
+          </div>
+
+          <div class="layers">
+            <article>
+              <p class="mono-label">Check 01</p>
+              <h3>Anti-cheat rules</h3>
+              <p>Plain rules on the diff itself. Any one of them sends the change back.</p>
+              <ul class="rules">
+                <li><code>.skip</code> or <code>.only</code></li>
+                <li>Deleted test</li>
+                <li>Deleted assertion</li>
+                <li>Retry wrapper</li>
+                <li>Raised timeout</li>
+                <li>Added sleep</li>
+                <li>Loosened assertion</li>
+                <li>Lockfile edit</li>
+                <li>Over 40 lines</li>
+              </ul>
+              <div class="caught">
+                <p class="caught-head"><span>Example · <span class="dir">test/flaky/</span>jobs.test.ts</span><span class="pill fail">Rejected</span></p>
+                <pre><span class="ctx">    expect(job.done).toBe(true);</span><span class="ctx">  },</span><span class="del">- 45,</span><span class="add">+ 250,</span><span class="ctx">);</span></pre>
+                <p class="caught-why"><span class="caught-rule">Test timeout raised (45ms -&gt; 250ms).</span> The test would pass by waiting longer, and the race would stay.</p>
+              </div>
+            </article>
+            <article>
+              <p class="mono-label">Check 02</p>
+              <h3>Intent reviewer</h3>
+              <p>A second agent reads the cause and the diff, and decides whether the change fixes that cause. Below 75% confidence is a no.</p>
+              <blockquote>
+                Each concurrent test now creates its own cart, eliminating the shared mutable state that caused their operations to interleave.
+                <cite>Approved · 98% · cart holds a single book</cite>
+              </blockquote>
+              <blockquote class="no">
+                …calling waitUntilDone() before start() now resolves immediately because completion is undefined, changing the method's prior behavior and potentially reporting an unstarted job as finished.
+                <cite>Rejected · background job completes</cite>
+              </blockquote>
+            </article>
+            <article>
+              <p class="mono-label">Check 03</p>
+              <h3>SonarQube quality gate</h3>
+              <p>The fix has to keep the files it touches passing the SonarQube Cloud quality gate. Their open issues are shown to the agents before they start.</p>
+              <ul class="gate-status" aria-label="Quality gate for each approved fix in run a1-check">
+                <li><span>cart holds a single book</span><b>OK</b></li>
+                <li><span>saved user can be read back</span><b>OK</b></li>
+                <li><span>default theme is light</span><b>OK</b></li>
+                <li><span>status service becomes ready after connecting</span><b>OK</b></li>
+                <li><span>discounted order total is always positive</span><b>OK</b></li>
+              </ul>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============ Frameworks ============ -->
+      <section class="frameworks" id="frameworks" aria-labelledby="fw-title">
+        <div class="frame">
+          <div class="head">
+            <h2 id="fw-title"><span>Five test frameworks,</span> <span class="blue">one night shift.</span></h2>
+            <p class="sub">miro finds the framework on its own and shuffles with a seed it can replay. Your tests stay as they are.</p>
+          </div>
+          <div class="fw-table" role="table" aria-label="Supported test frameworks">
+            <div class="fw-row fw-th" role="row">
+              <span role="columnheader">Framework</span><span role="columnheader">Found by</span><span role="columnheader">Shuffled with a fixed seed</span>
+            </div>
+            <div class="fw-row" role="row">
+              <span role="cell" class="fw-name">Vitest</span><span role="cell"><code>vitest</code> in package.json, or <code>vitest.config.*</code></span><span role="cell"><code>--sequence.shuffle --sequence.seed=N</code></span>
+            </div>
+            <div class="fw-row" role="row">
+              <span role="cell" class="fw-name">Jest</span><span role="cell"><code>jest</code> in package.json, or <code>jest.config.*</code></span><span role="cell"><code>--randomize --seed=N</code></span>
+            </div>
+            <div class="fw-row" role="row">
+              <span role="cell" class="fw-name">pytest</span><span role="cell"><code>pyproject.toml</code>, <code>pytest.ini</code>, <code>conftest.py</code> and friends</span><span role="cell">A bundled plugin: modules, then the tests in each</span>
+            </div>
+            <div class="fw-row" role="row">
+              <span role="cell" class="fw-name">Go test</span><span role="cell"><code>go.mod</code></span><span role="cell"><code>go test -shuffle=N</code></span>
+            </div>
+            <div class="fw-row" role="row">
+              <span role="cell" class="fw-name">JUnit 5</span><span role="cell"><code>pom.xml</code> (Maven)</span><span role="cell">Surefire random order and JUnit's random orderers, one seed</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============ Run it tonight ============ -->
+      <section class="run" id="run-it" aria-labelledby="run-title">
+        <div class="frame run-grid">
+          <div class="head">
+            <h2 id="run-title"><span>Run it tonight.</span> <span class="blue">Read it at breakfast.</span></h2>
+            <p class="sub">You need Node 22.18 or newer and a model key. A short hunt on the demo repo takes a few minutes and costs a few cents.</p>
+            <ol class="run-steps">
+              <li><b>Clone and install.</b> One npm workspace, nothing global.</li>
+              <li><b>Add a model key.</b> OpenAI or OpenRouter, in <code>.env</code>. Spend is capped.</li>
+              <li><b>Check the machine.</b> <code>doctor</code> tells you what is missing.</li>
+              <li><b>Start the shift and go to bed.</b> It keeps the machine awake and survives a crash.</li>
+            </ol>
+          </div>
+          <div class="term" aria-label="Commands">
+            <div class="term-bar"><i></i><i></i><i></i><span>terminal</span><button type="button" class="copy" data-copy-target="cmds">Copy</button></div>
+            <pre id="cmds"><span class="c"># 1. clone and install</span>
+git clone https://github.com/akkki007/miro.git && cd miro
+npm ci
+<span class="c"># 2. add OPENAI_API_KEY or OPENROUTER_API_KEY</span>
+cp .env.example .env
+<span class="c"># 3. check the machine</span>
+npm run nightshift -- doctor
+<span class="c"># 4. a hunt every 45 minutes, for 7 hours</span>
+npm run nightshift -- shift --hours 7 --interval 45m --repo ../your-repo</pre>
+          </div>
+        </div>
+      </section>
     </main>
+
+    <!-- ============ Good night ============ -->
+    <footer class="bye">
+      <div class="bye-sky" aria-hidden="true"></div>
+      <div class="horizon" aria-hidden="true"></div>
+      <div class="frame">
+        <p class="bye-line"><span class="dim">Go to sleep.</span> <span>miro has the night shift.</span></p>
+        <div class="cta">
+          <a class="btn-split" href="#run-it"><span>Run it tonight</span><span class="arrow" aria-hidden="true">→</span></a>
+          <a class="link-light" href="https://github.com/akkki007/miro" data-link="repo">View on GitHub <span aria-hidden="true">→</span></a>
+        </div>
+        <div class="foot">
+          <a class="nav-brand" href="/" aria-label="miro home">
+            <img src="/img/logo.png" width="22" height="22" alt="" />
+            <span>miro</span>
+          </a>
+          <p>Built for the WeMakeDevs Night Shift hackathon, with Tirion, Omega and SonarQube Cloud.</p>
+          <p class="foot-links">
+            <a href="https://github.com/akkki007/miro" data-link="repo">Source</a>
+            <a href="https://github.com/akkki007/miro/issues" data-link="issues">Report an issue</a>
+            <a href="https://github.com/akkki007/miro/blob/main/LICENSE" data-link="license">MIT License</a>
+          </p>
+        </div>
+      </div>
+    </footer>
   </body>
 </html>
