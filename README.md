@@ -39,6 +39,7 @@ and **SonarQube Cloud** ([project overview](https://sonarcloud.io/project/overvi
 | Live run against a real model (`gpt-6-luna`): the agents call OpenAI's Responses API (tools and reasoning together; prompts not stored), every model-facing tool schema is checked, and the spend cap uses the model's real prices (`NIGHTSHIFT_PRICE_*_PER_M`). A run stopped by a rejected key logs the provider's own reason with credentials masked | Done; first real hunt on `demo-repo` (`runs/a1-check.jsonl`): 6 of 7 flaky tests fixed and verified 20/20 for $0.0066 |
 | Five test frameworks: Vitest, Jest, pytest, Go `testing` and JUnit 5 (Maven), detected from the repo's files (`runner: "auto"`) or chosen in the config. Each runs with a fixed shuffle seed (Vitest `--sequence.seed`, Jest `--randomize --seed`, a bundled pytest plugin, `go test -shuffle`, Surefire + JUnit's random orderers), so a failing order replays exactly. The anti-cheat gate knows each language's skips, retries, sleeps, timeouts, assertions and dependency files. A planted-flaky example repo per framework lives in `examples/` | Done; unit tested, plus real seeded runs of every example (they skip when a toolchain is missing). Detection finds all 3 planted flaky tests in each of `examples/jest-demo`, `pytest-demo`, `go-demo` and `maven-demo` |
 | Shift keeps the machine awake (Windows power request, `caffeinate`, `systemd-inhibit`) and lets it sleep again when the shift ends or its process dies; `NIGHTSHIFT_KEEP_AWAKE=0` turns it off | Done, unit tested; on Windows also with the real helper |
+| The Morning Call: a Caller agent (new Omega step after the alert) phones the owner with Twilio and reads a spoken briefing built from the run's files, bad news first. Once per hunt or shift, even across a resume that re-runs every step (`call.json` is written before Twilio is asked to dial); the auth token and phone numbers never reach a log. `nightshift call [<run-id>] [--again]` places it by hand; `--no-call` turns it off for one run; `nightshift doctor --online` checks the Twilio account, number and verified caller without calling | Done, unit + workflow tested with a fake Twilio (one call across a resume, a failing call never fails the run); real phone test pending |
 
 ## How it works
 
@@ -52,8 +53,20 @@ detect (batched reruns) → triage → for each flaky test:
         3. SonarQube Cloud quality gate
     → Verifier (200 shuffled reruns incl. recorded failing seeds, 0 healthy regressions)
     → Idempotent PR (never duplicates on resume)
-→ Morning Report (reports/<run-id>.md) → Omega Human Approval Gate (0 auto-merges)
+→ Morning Report (reports/<run-id>.md) → alert → Morning Call (optional)
+→ Omega Human Approval Gate (0 auto-merges)
 ```
+
+### The Morning Call
+
+With Twilio set up, the Caller agent phones you once the report is written and reads a short
+spoken briefing: how many flaky tests it found and fixed, what still needs you, the estimated
+saving, and that nothing was merged. Every fact comes from the run's own files (no model writes
+it), and bad news comes first. It is an Omega step (`call_owner`, or `call_shift_owner` for a
+shift) that records the attempt in `call.json` before asking Twilio to dial, so a crash and
+resume never ring the phone twice. A failed call never fails the run. Set it up in `.env` (see
+`.env.example`), check it with `nightshift doctor --online` (read-only, no call is placed), and
+try it on a finished run with `nightshift call`.
 
 ### Anti-Cheat Review Gate
 Miro rejects fixes that hide flakiness instead of solving it:
@@ -136,6 +149,9 @@ npm run nightshift -- shift --hours 7 --interval 45m [--repo <dir>] [--fixer ome
 npm run nightshift -- status [<run-id>]
 npm run nightshift -- resume [<run-id>] [--force]
 npm run nightshift -- report [<run-id>]
+# The Morning Call: phone the owner now with a finished run's spoken briefing
+# (once per run; --again calls a run that was already called)
+npm run nightshift -- call [<run-id>] [--again]
 ```
 
 ### Pull the plug (crash-resume)
@@ -240,7 +256,8 @@ The hackathon asks every team to list the AI tools it used. This is the full lis
 | **Omega** (Future AGI) | Runs the agents. The whole pipeline is an Omega workflow with a checkpoint per step, which is what makes crash-resume work. |
 | **SonarQube Cloud** (Sonar) | Scans every push and PR in CI. At runtime, open Sonar issues go into the agents' prompts, and the quality gate is the third check on every fix. |
 | **OpenAI models** (`NIGHTSHIFT_FIXER_MODEL`, `NIGHTSHIFT_REVIEWER_MODEL`) | The Detective, the Fixer (when Tirion is not used) and the Semantic Intent Reviewer. Spend is capped by `budgetUsd`. |
-| **Claude Code** (Anthropic) | Used as an assistant for code review, debugging CI failures, tests and documentation. Not the main build tool. |
+| **Claude Code** (Anthropic) | Used as an assistant for code review, debugging CI failures, tests and documentation. It also wrote the Morning Call (`src/reporter/voiceBriefing.ts`, `src/reporter/phoneCall.ts`, `src/workflow/callNow.ts`, the `call_owner` / `call_shift_owner` steps and the doctor checks), reviewed by a human. |
+| **Twilio** | Places the Morning Call (REST API, called with `fetch`; no SDK). |
 
 Nothing in this repository was merged without a human reviewing it, and the product itself never merges a fix on its own: every fix waits at the Omega human approval gate.
 

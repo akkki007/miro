@@ -18,6 +18,9 @@ import {
 import type { NightShiftConfig } from "../config.ts";
 import { shiftAlertSummary, writeShiftReport } from "../reporter/shiftReport.ts";
 import { sendAlertOnce } from "../reporter/webhook.ts";
+import { callEnabled, DEFAULT_VOICE, placeCallOnce } from "../reporter/phoneCall.ts";
+import { shiftBriefing, toTwiml } from "../reporter/voiceBriefing.ts";
+import { createHandoffLogger } from "../tools/handoff.ts";
 import { estimateImpact } from "../tools/impact.ts";
 import { acquireLock, assertRunId, readJson, runPaths, setLatestRun, writeJsonAtomic } from "../runner/runState.ts";
 import { GIT } from "../tools/binaries.ts";
@@ -129,6 +132,7 @@ export function shiftWorkflow(cycleCount: number): AgentWorkflow {
       ...cycles,
       toolStep("shift_report", "write_shift_report", { arguments: { shiftId: "{{input.shiftId}}" } }),
       toolStep("shift_alert", "send_shift_alert", { arguments: { shiftId: "{{input.shiftId}}" } }),
+      toolStep("shift_call", "call_shift_owner", { arguments: { shiftId: "{{input.shiftId}}" } }),
       outputStep("final", { inputFrom: "nodes.shift_report.content" }),
     ],
   }).workflow;
@@ -149,6 +153,18 @@ function shiftPaths(stateDir: string, shiftId: string) {
 const cycleFile = (cyclesDir: string, cycle: number) => join(cyclesDir, `${cycleNodeId(cycle)}.json`);
 
 export const isShift = (stateDir: string, runId: string): boolean => existsSync(shiftPaths(stateDir, runId).shift);
+
+/** A shift's saved settings and progress. */
+export const loadShiftMeta = (stateDir: string, shiftId: string): ShiftMeta => readJson<ShiftMeta>(shiftPaths(stateDir, shiftId).shift);
+
+/** The cost-of-flakiness estimate from the latest cycle's detection, counting every fix the shift verified. */
+export function shiftImpactEstimate(stateDir: string, meta: ShiftMeta, historyPath: string) {
+  const last = loadCycles(stateDir, meta.shiftId).filter((c) => c.status === "done").at(-1);
+  const summary = last ? loadRunOutcomes(stateDir, last.runId).summary : null;
+  if (!summary) return undefined;
+  const fixedIds = Object.values(loadHistory(historyPath).tests).filter((e) => e.state === "fixed").map((e) => e.testId);
+  return estimateImpact({ flaky: summary.flaky, suiteMs: summary.suiteMs, ciRunsPerMonth: meta.config.ciRunsPerMonth, fixedIds });
+}
 
 export function loadCycles(stateDir: string, shiftId: string): CycleResult[] {
   const dir = shiftPaths(stateDir, shiftId).cyclesDir;
@@ -356,13 +372,7 @@ async function executeShift(meta: ShiftMeta, env: ShiftEnv, isResume: boolean): 
   });
 
   /** The cost-of-flakiness estimate from the latest cycle's detection, counting every fix the shift verified. */
-  const shiftImpact = () => {
-    const last = loadCycles(env.stateDir, meta.shiftId).filter((c) => c.status === "done").at(-1);
-    const summary = last ? loadRunOutcomes(env.stateDir, last.runId).summary : null;
-    if (!summary) return undefined;
-    const fixedIds = Object.values(loadHistory(historyPath).tests).filter((e) => e.state === "fixed").map((e) => e.testId);
-    return estimateImpact({ flaky: summary.flaky, suiteMs: summary.suiteMs, ciRunsPerMonth: meta.config.ciRunsPerMonth, fixedIds });
-  };
+  const shiftImpact = () => shiftImpactEstimate(env.stateDir, meta, historyPath);
 
   // One alert for the whole shift, recorded in alert.json before it is sent.
   const sendAlert = tool({
@@ -392,10 +402,41 @@ async function executeShift(meta: ShiftMeta, env: ShiftEnv, isResume: boolean): 
     },
   });
 
+  // One Morning Call for the whole shift, recorded in call.json before Twilio is asked to dial.
+  const callOwner = tool({
+    name: "call_shift_owner",
+    description: "Phone the owner and read a short spoken briefing of the shift report, at most once per shift.",
+    inputSchema: { shiftId: "string" },
+    annotations: { idempotent: true },
+    execute: async ({ shiftId }: { shiftId: string }) => {
+      if (shiftId !== meta.shiftId) throw new Error(`Shift id mismatch: ${shiftId}`);
+      const call = env.call;
+      if (env.notify === false || !callEnabled(call)) return { state: "skipped" };
+      createHandoffLogger(log, meta.shiftId).send({ from: "reporter", to: "caller", artifact: "spoken briefing of the shift report" }, { once: true });
+      try {
+        const result = await placeCallOnce({
+          statePath: join(paths.dir, "call.json"),
+          config: call,
+          twiml: () =>
+            toTwiml(shiftBriefing({ meta, cycles: loadCycles(env.stateDir, meta.shiftId), history: loadHistory(historyPath) }, shiftImpact()), call.voice ?? DEFAULT_VOICE),
+          log,
+          runId: meta.shiftId,
+          now,
+        });
+        return { state: result.state };
+      } catch (err) {
+        // The report is written already: a broken call never fails the shift.
+        log.append({ type: "call.failed", runId: meta.shiftId, error: err instanceof Error ? err.message : String(err) });
+        return { state: "failed" };
+      }
+    },
+  });
+
   const tools = new ToolRegistry();
   tools.register(runCycle);
   tools.register(writeReport);
   tools.register(sendAlert);
+  tools.register(callOwner);
 
   const onEvent = (event: AgentWorkflowStreamEvent) => {
     if (event.kind !== "workflow.checkpointed" || !event.checkpoint) return;
