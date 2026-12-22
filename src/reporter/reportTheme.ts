@@ -3,6 +3,7 @@
  * states the finding, ruled figures, and sections whose headings say their point. Every value that
  * comes from a run (test names, model text, diffs) must pass through `esc`.
  */
+import type { Briefing } from "./briefingAudio.ts";
 
 const ESCAPES: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
 
@@ -483,6 +484,15 @@ td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
 .js .night .g-stop:not(.on),.js .night .g-resume:not(.on){opacity:0}
 .js .night .g-resume:not(.on){transform:translateY(-8px)}
 
+/* The spoken briefing */
+.listen{margin-top:26px;padding:16px 18px 14px;border-radius:12px;background:var(--wash);box-shadow:inset 0 0 0 1px var(--line-2)}
+.listen-head{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px;margin:0 0 12px;font:600 15px/1.3 var(--sans);color:var(--ink)}
+.listen-head span{font-weight:400;font-size:13.5px;color:var(--ink-3)}
+.listen audio{display:block;width:100%;height:40px}
+.listen details{margin-top:10px;font-size:14.5px;color:var(--ink-2)}
+.listen summary{width:fit-content;cursor:pointer;font-weight:500;color:var(--cobalt)}
+.listen details p{margin:8px 0 0;line-height:1.6}
+
 /* Narrow screens */
 @media (max-width:900px){
 .page{padding:0 20px}
@@ -519,7 +529,7 @@ td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
 @media print{
 body{font-size:12.5px}
 .page{max-width:none;padding:0}
-.copy,.replay,.tick,.progress{display:none}
+.copy,.replay,.tick,.progress,.listen audio{display:none}
 .sec{break-inside:auto;margin-top:40px}
 .fix,.still,.cheat{break-inside:avoid}
 .js *{animation:none!important;transition:none!important}
@@ -636,6 +646,17 @@ export interface ReportPage {
   body: string;
   /** HTML: the right side of the footer. */
   footer: string;
+  /** The spoken briefing, shown under the deck: a player and its transcript. */
+  briefing?: Briefing;
+}
+
+/** Roughly how long the briefing takes to say, at about 150 words a minute. */
+const spokenSeconds = (text: string) => Math.max(5, Math.round((text.split(/\s+/).length / 150) * 60 / 5) * 5);
+
+/** The player and transcript. The audio sits next to the HTML, so the page loads nothing from other sites. */
+export function listenHtml(b: Briefing): string {
+  if (!b.audioFile) return "";
+  return `<div class="listen"><p class="listen-head">Listen to the briefing<span>about ${spokenSeconds(b.text)} seconds, the same words as the Morning Call</span></p><audio controls preload="none" src="${esc(encodeURIComponent(b.audioFile))}"></audio><details><summary>Read the transcript</summary><p>${esc(b.text)}</p></details></div>`;
 }
 
 /** The whole page: masthead, front page, sections and colophon. */
@@ -653,7 +674,7 @@ ${REPORT_FONTS}
 <p class="dateline">${dayTag(p.dateIso)}${p.dateline.map((item) => `<span>${item}</span>`).join("")}</p></header>
 <main>
 <section class="front"><h1 data-split>${esc(p.headline)}</h1>
-<div class="front-grid${p.picture ? "" : " solo"}"><div class="front-text"><p class="deck">${p.deck}</p>${p.aside}</div>${p.picture ?? ""}</div>
+<div class="front-grid${p.picture ? "" : " solo"}"><div class="front-text"><p class="deck">${p.deck}</p>${p.briefing ? listenHtml(p.briefing) : ""}${p.aside}</div>${p.picture ?? ""}</div>
 ${p.summary}
 </section>
 ${p.body}

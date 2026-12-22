@@ -5,6 +5,7 @@ import type { ImpactEstimate } from "../tools/impact.ts";
 import type { CycleResult, ShiftMeta } from "../workflow/shift.ts";
 import { clockTag, counted, duration, esc, figures, icon, plural, repoTag, reportPage, sections, splitTestId, testLabel, type SectionParts } from "./reportTheme.ts";
 import { type AlertSummary, savedLine } from "./webhook.ts";
+import type { Briefing } from "./briefingAudio.ts";
 
 export interface ShiftReportInput {
   meta: ShiftMeta;
@@ -12,6 +13,8 @@ export interface ShiftReportInput {
   history: History;
   finishedAt: string;
   reportPath: string;
+  /** The spoken briefing (NIGHTSHIFT_BRIEFING_AUDIO): a player and transcript under the deck. */
+  briefing?: Briefing;
 }
 
 const time = (iso: string) => iso.slice(11, 16);
@@ -226,6 +229,7 @@ export function renderShiftReportHtml(input: ShiftReportInput): string {
     summary,
     body: sections([cyclesSection(input, t), trackedSection(input)]),
     footer: `Written from the shift log <code>runs/${esc(meta.shiftId)}.jsonl</code>`,
+    ...(input.briefing ? { briefing: input.briefing } : {}),
   });
 }
 

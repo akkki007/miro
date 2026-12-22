@@ -205,7 +205,8 @@ export function timelineHtml(input: TimelineInput): string {
     const what = role === "runner" && input.detectionLabel ? `: ${input.detectionLabel}` : "";
     return `<span class="g-bar" data-x="${x.toFixed(2)}" data-w="${w.toFixed(2)}" style="left:${Math.min(x, 100 - w).toFixed(2)}%;width:${w.toFixed(2)}%" title="${esc(`${roleName(role)}${what}, ${hhmm(s.from)}–${hhmm(s.to)} UTC`)}"></span>`;
   };
-  const rows = AGENT_ROLES.map(
+  // The Caller is optional (the Morning Call): its row shows only on nights it worked.
+  const rows = AGENT_ROLES.filter((role) => role !== "caller" || byRole.has(role)).map(
     (role) => `<div class="g-row"><span class="g-who">${roleName(role)}</span><div class="g-track">${(byRole.get(role) ?? []).map((s) => bar(role, s)).join("")}</div></div>`,
   ).join("");
   const stops = axis.gaps

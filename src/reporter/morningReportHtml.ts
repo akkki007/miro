@@ -560,5 +560,6 @@ export function renderMorningReportHtml(input: MorningReportInput): string {
     summary: headlineFigures(m),
     body: sections(parts),
     footer: `Written from the run log <code>runs/${esc(input.runId)}.jsonl</code>`,
+    ...(input.briefing ? { briefing: input.briefing } : {}),
   });
 }

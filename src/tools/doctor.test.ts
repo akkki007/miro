@@ -73,4 +73,46 @@ describe("nightshift doctor", () => {
     await runDoctor(opts({ env: { OPENAI_API_KEY: "oa-test-key" }, online: true, fetchFn }));
     expect(urls).toEqual(["https://openrouter.ai/api/v1/models/vendor%2Fmodel", "https://api.openai.com/v1/models/gpt-6-luna"]);
   });
+
+  describe("Morning Call", () => {
+    const sid = `AC${"b".repeat(32)}`;
+    const call = { OPENAI_API_KEY: "ok", TWILIO_ACCOUNT_SID: sid, TWILIO_AUTH_TOKEN: "twilio-secret", TWILIO_FROM: "+15005550006", NIGHTSHIFT_CALL_TO: "+919876543210" };
+    const callCheck = async (e: NodeJS.ProcessEnv) => (await runDoctor(opts({ env: e }))).find((c) => c.name === "Morning Call");
+
+    test("off is fine, half set up warns, and the numbers are masked", async () => {
+      expect((await callCheck({ OPENAI_API_KEY: "ok" }))?.status).toBe("ok");
+      expect(await callCheck({ ...call, TWILIO_FROM: "" })).toMatchObject({ status: "warn", detail: "incomplete, no call will be placed; missing TWILIO_FROM" });
+      expect(await callCheck({ ...call, NIGHTSHIFT_CALL_TO: "09876543210" })).toMatchObject({ status: "warn", detail: expect.stringContaining("E.164") });
+      expect(await callCheck(call)).toEqual({ name: "Morning Call", status: "ok", detail: "on: calls +91…3210 from +15…0006, voice Polly.Joanna" });
+    });
+
+    test("online asks Twilio about the credentials, the number and the verified caller, and never places a call", async () => {
+      const twilio = (account: number, type: string, owns: boolean, verified: boolean) => {
+        const urls: string[] = [];
+        const fetchFn = (async (input: string | URL | Request, init?: RequestInit) => {
+          const url = String(input);
+          urls.push(`${init?.method} ${url}`);
+          if (url.includes("/v1/models/")) return new Response(null, { status: 200 });
+          if (url.endsWith(`${sid}.json`)) return Response.json({ type }, { status: account });
+          if (url.includes("IncomingPhoneNumbers")) return Response.json({ incoming_phone_numbers: owns ? [{}] : [] });
+          return Response.json({ outgoing_caller_ids: verified ? [{}] : [] });
+        }) as typeof fetch;
+        return { urls, fetchFn };
+      };
+      const run = async (t: ReturnType<typeof twilio>) => (await runDoctor(opts({ env: call, online: true, fetchFn: t.fetchFn }))).find((c) => c.name === "Twilio access");
+
+      const good = twilio(200, "Trial", true, true);
+      expect(await run(good)).toMatchObject({ status: "ok", detail: "Twilio accepted the credentials (trial account); no call was placed" });
+      expect(good.urls.every((u) => u.startsWith("GET "))).toBe(true);
+      expect(await run(twilio(401, "Trial", true, true))).toMatchObject({ status: "fail", detail: expect.stringContaining("HTTP 401") });
+      expect(await run(twilio(200, "Trial", false, true))).toMatchObject({ status: "fail", detail: "TWILIO_FROM is not a phone number on this Twilio account" });
+      expect(await run(twilio(200, "Trial", true, false))).toMatchObject({ status: "fail", detail: expect.stringContaining("verify NIGHTSHIFT_CALL_TO") });
+      expect(await run(twilio(200, "Full", true, false))).toMatchObject({ status: "ok", detail: expect.stringContaining("paid account") });
+      // The model check stays last, after the Twilio one.
+      expect((await runDoctor(opts({ env: call, online: true, fetchFn: good.fetchFn }))).at(-1)?.name).toBe("Model API access");
+      const output = formatDoctor(await runDoctor(opts({ env: call, online: true, fetchFn: good.fetchFn })));
+      expect(output).not.toContain("twilio-secret");
+      expect(output).not.toContain("+919876543210");
+    });
+  });
 });
