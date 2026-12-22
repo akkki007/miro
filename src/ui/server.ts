@@ -95,6 +95,9 @@ export function createUiServer(opts: UiServerOptions = {}): Server {
       { type: MIME[extname(f)] ?? "application/octet-stream", body: readFileSync(f) },
     ]),
   );
+  // The example Morning Report the page links to (/report/) is the committed report of run a1-check itself, not a copy.
+  const exampleReport = resolve(import.meta.dirname, "../../reports/a1-check.html");
+  if (existsSync(exampleReport)) assets.set("report/index.html", { type: MIME[".html"], body: readFileSync(exampleReport) });
   const runsIndex = join(stateDir, "ui-runs.json");
   // Hand-off lanes per run log, re-parsed only when the log grows (the page polls every 3 s).
   const laneCache = new Map<string, { size: number; lanes: HandoffLane[] }>();

@@ -112,7 +112,7 @@ npm run ui               # serves http://127.0.0.1:4174 (localhost only)
 Paste a public https git URL (cloned into `.nightshift/repos/`) or a local path, pick *Find only*, *Full hunt* or *Overnight shift* (with its length and the minutes between cycles), and start. Runs are detached CLI processes, so closing the app or restarting the server never interrupts one. The target repo needs one of the supported frameworks (see [Supported test frameworks](#supported-test-frameworks)) with its dependencies installed; the app shows which framework it detected. Code lives in `src/ui/`: the server, the repo registry and the `public/` front end (`app.js` for the live parts, `site.js` and `site/` for the story sections). Its fonts ship in `src/ui/public/fonts/` under the SIL Open Font License, and GSAP and Lenis ship in `src/ui/public/vendor/`, so the app loads nothing from other sites and works offline.
 
 - The story numbers, dots and bars come from `src/ui/public/data/run.json`, which `npm run ui:data` rebuilds from the run folder and log of `a1-check`. The one invented piece is the timeout diff the anti-cheat gate turns back: it is marked as an example, and its message is what `checkDiffRules` really returns for that diff.
-- `/report/` serves `src/ui/public/report/index.html`, a copy of `reports/a1-check.html`, and `public/img/report.webp` is a picture of its front page. Copy both again after re-rendering that report.
+- `/report/` serves `reports/a1-check.html` itself, and `public/img/report.webp` is a picture of its front page. Take the picture again after re-rendering that report.
 - `node src/ui/hills.mjs` redraws the hills artwork (`public/img/hills.svg`).
 
 ### CLI commands

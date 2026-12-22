@@ -164,4 +164,4 @@ for (const d of $$(".qa details")) {
 
 // The live list above changes height as runs load, so measure the scroll scenes again when it does.
 new ResizeObserver(() => ScrollTrigger.refresh()).observe($("#repos"));
-document.fonts?.ready.then(() => ScrollTrigger.refresh());
+document.fonts?.ready.then(() => ScrollTrigger.refresh()).catch(() => {});

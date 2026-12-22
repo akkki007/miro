@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
@@ -81,6 +81,10 @@ describe("Miro app server", () => {
     expect(fonts).toHaveLength(4);
     for (const path of [...links, ...fonts]) expect((await call(path)).status, path).toBe(200);
     expect((await call("/fonts/inter.woff2")).type).toBe("font/woff2");
+    // The example report is the committed report of run a1-check, served as is.
+    const report = await call("/report/");
+    expect(report.type).toContain("text/html");
+    expect(report.text).toBe(readFileSync(join(import.meta.dirname, "../../reports/a1-check.html"), "utf8"));
     // The app loads nothing from other sites, so it also works offline.
     // Plain <a> links to other sites are fine: they load nothing.
     expect(page).not.toMatch(/src="https?:\/\//);
