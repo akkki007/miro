@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { cpSync, existsSync, mkdirSync, rmSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import {
   AgentWorkflowRunner,
@@ -46,6 +46,7 @@ import {
 import { GIT, findTirion } from "../tools/binaries.ts";
 import type { FlakinessStat } from "../tools/flakiness.ts";
 import { groupFlaky, type FlakyGroup } from "../tools/fingerprint.ts";
+import { SOURCE_MARKER } from "../tools/runners.ts";
 import { createHandoffLogger, createHandoffTrail, readHandoffs } from "../tools/handoff.ts";
 import { estimateImpact } from "../tools/impact.ts";
 import { createLogger } from "../tools/log.ts";
@@ -326,14 +327,27 @@ export function loadRunOutcomes(stateDir: string, runId: string): { summary: Det
   return { summary, outcomes };
 }
 
-/** Copies the repo (without node_modules) into `targetDir` with a fresh baseline commit, so a diff shows only new edits. */
+/** Installed dependencies, build output and caches of every supported stack: not copied into a fix workspace. */
+const WORKSPACE_EXCLUDES = new Set([
+  ".git", ".nightshift", "node_modules",
+  ".venv", "venv", "__pycache__", ".pytest_cache", ".mypy_cache",
+  "target", ".gradle",
+]);
+
+/**
+ * Copies the repo (without installed dependencies or build output) into `targetDir` with a fresh
+ * baseline commit, so a diff shows only new edits. A marker file points back at the original, where
+ * the test tools are installed (node_modules, a .venv).
+ */
 export function prepareIsolatedWorkspace(sourceRepoDir: string, targetDir: string): string {
   rmSync(targetDir, { recursive: true, force: true });
   mkdirSync(targetDir, { recursive: true });
-  cpSync(resolve(sourceRepoDir), targetDir, {
+  const source = resolve(sourceRepoDir);
+  cpSync(source, targetDir, {
     recursive: true,
-    filter: (src) => !src.includes("node_modules") && !src.includes(".nightshift") && !src.endsWith("/.git"),
+    filter: (src) => src === source || !WORKSPACE_EXCLUDES.has(basename(src)),
   });
+  writeFileSync(join(targetDir, SOURCE_MARKER), source);
   // Initialize a standalone baseline git repo so `git diff` captures only the Fixer's edits
   // even when `targetDir` lives inside the gitignored `.nightshift/` directory.
   execFileSync(GIT, ["init", "-q"], { cwd: targetDir, stdio: "ignore" });

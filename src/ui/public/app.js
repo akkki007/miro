@@ -1,4 +1,7 @@
 /* Miro app: vanilla JS, no build step. All text goes through textContent, never innerHTML. */
+
+/** Display names of the test frameworks (src/tools/runners.ts). */
+const RUNNER_LABELS = { vitest: "Vitest", jest: "Jest", pytest: "pytest", go: "Go test", maven: "JUnit 5 (Maven)" };
 const $ = (sel) => document.querySelector(sel);
 const state = { repos: [], runs: [], services: [], defaultFixer: "omega", open: new Set(), opts: {}, reports: {}, logs: {} };
 
@@ -232,7 +235,7 @@ function renderRepos() {
     return h("div", { class: "glow-wrap" }, h("div", { class: "panel" },
       h("div", { class: "repo-head" },
         h("div", {}, h("p", { class: "repo-name" }, repo.name),
-          h("p", { class: "repo-meta" }, `${repo.kind === "git" ? "Cloned from" : "Local"} · ${repo.source} · ${repo.testFiles} test file${repo.testFiles === 1 ? "" : "s"}`)),
+          h("p", { class: "repo-meta" }, `${repo.kind === "git" ? "Cloned from" : "Local"} · ${repo.source} · ${repo.testFiles} test file${repo.testFiles === 1 ? "" : "s"}${repo.runner ? ` · ${RUNNER_LABELS[repo.runner] ?? repo.runner}` : ""}`)),
         h("div", { class: "actions" },
           h("button", { class: "btn-outline danger", onclick: async () => { if (confirm(`Remove "${repo.name}" from Miro? Your files are not deleted.`)) { await act(`/api/repos/${repo.id}`, "DELETE"); } } }, "Remove"),
           !active && h("button", { class: "btn-3d", onclick: () => { state.open.add(repo.id); renderRepos(); } }, "Start", arrow()))),

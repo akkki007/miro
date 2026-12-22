@@ -1,8 +1,10 @@
+import { isRunnerName, RUNNERS, type RunnerName } from "./tools/runners.ts";
+
 export interface NightShiftConfig {
   /** Directory of the repo under test, relative to the Night Shift root. */
   repoDir: string;
-  /** Test runner. Only Vitest is supported for now. */
-  runner: "vitest";
+  /** Test framework: "auto" detects it from the repo's files (see src/tools/runners.ts). */
+  runner: "auto" | RunnerName;
   /** How many full-suite reruns the Runner performs to detect flaky tests. */
   reruns: number;
   /** Reruns per batch; a checkpoint is written after every batch. */
@@ -32,7 +34,7 @@ export function validateConfig(raw: unknown): NightShiftConfig {
   const errors: string[] = [];
 
   if (typeof c.repoDir !== "string" || c.repoDir.length === 0) errors.push("repoDir must be a non-empty string");
-  if (c.runner !== "vitest") errors.push('runner must be "vitest"');
+  if (c.runner !== "auto" && !isRunnerName(c.runner)) errors.push(`runner must be "auto" or one of ${RUNNERS.join(", ")}`);
   for (const key of ["reruns", "batchSize", "verifyRuns", "maxFixAttempts", "testTimeoutMs"] as const) {
     if (!positiveInt(c[key])) errors.push(`${key} must be a positive integer`);
   }

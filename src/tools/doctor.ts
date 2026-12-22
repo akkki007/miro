@@ -23,6 +23,22 @@ function versionAtLeast(version: string, major: number, minor: number, patch: nu
   return actual[0]! > major || (actual[0] === major && (actual[1]! > minor || (actual[1] === minor && actual[2]! >= patch)));
 }
 
+/**
+ * Which repos this machine can test besides Vitest and Jest (which run on this Node). Each toolchain
+ * is needed only for repos of its own language, so a missing one is reported, not failed.
+ */
+function toolchainCheck(env: NodeJS.ProcessEnv, find: typeof findExecutable): DoctorCheck {
+  const python = env.NIGHTSHIFT_PYTHON ?? find(process.platform === "win32" ? "python" : "python3", env);
+  const tools: [string, boolean][] = [
+    ["pytest (Python)", Boolean(env.NIGHTSHIFT_PYTHON) || (python !== "python" && python !== "python3")],
+    ["Go", find("go", env) !== "go"],
+    ["JUnit 5 (Java + Maven)", find("java", env) !== "java" && (Boolean(env.MAVEN_HOME) || find("mvn", env) !== "mvn")],
+  ];
+  const missing = tools.filter(([, ok]) => !ok).map(([name]) => name);
+  const detail = `Vitest, Jest${tools.filter(([, ok]) => ok).map(([name]) => `, ${name}`).join("")}`;
+  return { name: "Test frameworks", status: "ok", detail: missing.length ? `${detail}; not installed: ${missing.join(", ")}` : detail };
+}
+
 export async function runDoctor(opts: DoctorOptions = {}): Promise<DoctorCheck[]> {
   const env = opts.env ?? process.env;
   const find = opts.findExecutableFn ?? findExecutable;
@@ -42,6 +58,7 @@ export async function runDoctor(opts: DoctorOptions = {}): Promise<DoctorCheck[]
     { name: "Tirion CLI", status: tirion === "tirion" ? "warn" : "ok", detail: tirion === "tirion" ? "not found; Fixer falls back to the Omega model agent" : "found" },
     { name: "Model API key", status: usableKey ? "ok" : "fail", detail: usableKey ? "set" : "missing, empty, or still the .env.example placeholder" },
     { name: "SONAR_TOKEN", status: env.SONAR_TOKEN?.trim() ? "ok" : "warn", detail: env.SONAR_TOKEN?.trim() ? "set" : "not set; Sonar issues are not sent to agents and the Sonar gate is skipped" },
+    toolchainCheck(env, find),
   ];
 
   if (opts.online) {

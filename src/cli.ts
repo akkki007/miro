@@ -151,6 +151,8 @@ async function main(argv: string[]): Promise<number> {
     return command === undefined && !values.help ? 2 : 0;
   }
 
+  // A framework named in the config applies to every test run, including the verifier's; NIGHTSHIFT_RUNNER wins.
+  if (config.runner !== "auto" && !process.env.NIGHTSHIFT_RUNNER) process.env.NIGHTSHIFT_RUNNER = config.runner;
   const stateDir = values["state-dir"];
   const reportsDir = values["reports-dir"];
   const env: DetectionEnv = { stateDir, logDir: values["log-dir"], force: values.force };

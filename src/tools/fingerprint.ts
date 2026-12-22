@@ -11,12 +11,13 @@ export interface FlakyGroup {
   members: string[];
 }
 
-const ERROR_TYPE = /^\s*([\w$]*(?:Error|Exception))\b/;
+// A plain or fully qualified type: "TypeError", "org.opentest4j.AssertionFailedError".
+const ERROR_TYPE = /^\s*([\w$.]*(?:Error|Exception))\b/;
 
 /** Message with the values that differ from run to run taken out. */
 function normalizeMessage(line: string): string {
   return line
-    .replace(/^\s*[\w$]*(?:Error|Exception)\s*:\s*/, "")
+    .replace(/^\s*[\w$.]*(?:Error|Exception)\s*:\s*/, "")
     .replace(/(?:file:\/\/\/?)?(?:[A-Za-z]:)?(?:[\\/][\w.%@~-]+){2,}/g, "<path>")
     .replace(/:\d+:\d+/g, "")
     .replace(/'[^']*'|"[^"]*"|`[^`]*`/g, "<str>")
@@ -27,11 +28,20 @@ function normalizeMessage(line: string): string {
     .trim();
 }
 
-/** The first stack frame outside node_modules and Node internals, as a repo-relative file without line:col. */
+// Java frame: "at com.example.Cart.add(Cart.java:12)". Frames of the JDK and test libraries are skipped.
+const JAVA_FRAME = /^at\s+([\w$.]+)\.[\w$<>]+\(([\w$]+\.(?:java|kt)):\d+\)$/;
+const JAVA_LIBRARY = /^(?:java|javax|jdk|sun|org\.junit|org\.opentest4j|org\.apache\.maven|org\.assertj|org\.hamcrest)\./;
+
+/** The first stack frame outside node_modules, Node internals and Java libraries, as a repo-relative file without line:col. */
 function firstOwnFrame(lines: string[], testFile: string): string {
   for (const raw of lines) {
     const line = raw.trim();
     if (!line.startsWith("at ")) continue;
+    const java = JAVA_FRAME.exec(line);
+    if (java) {
+      if (JAVA_LIBRARY.test(java[1]!)) continue;
+      return testFile.endsWith(`/${java[2]}`) ? testFile : java[2]!;
+    }
     // "at fn (file:line:col)" or "at file:line:col"
     const open = line.lastIndexOf("(");
     const location = open === -1 ? line.slice(3) : line.slice(open + 1).replace(/\)$/, "");
@@ -54,7 +64,7 @@ function firstOwnFrame(lines: string[], testFile: string): string {
 
 /**
  * Failure fingerprint: the error type, the message with quoted values, numbers, paths and
- * line:col stripped, and the first stack frame outside node_modules (else the test file).
+ * line:col stripped, and the first stack frame outside library code (else the test file).
  * Two tests with the same fingerprint very likely fail for the same reason.
  */
 export function fingerprint(sampleFailure: string | undefined, testFile: string): string {

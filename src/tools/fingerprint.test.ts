@@ -44,6 +44,17 @@ describe("fingerprint", () => {
     expect(fingerprint(undefined, "test/a.test.ts")).toBe("Error |  | test/a.test.ts");
   });
 
+  test("Java: keeps the fully qualified type and skips JDK and JUnit frames", () => {
+    const failure = [
+      "org.opentest4j.AssertionFailedError: expected: <light> but was: <dark>",
+      "\tat org.junit.jupiter.api.AssertEquals.failNotEqual(AssertEquals.java:197)",
+      "\tat example.Settings.get(Settings.java:14)",
+    ].join("\n");
+    expect(fingerprint(failure, "src/test/java/example/SettingsTest.java")).toBe(
+      "org.opentest4j.AssertionFailedError | expected: <light> but was: <dark> | Settings.java",
+    );
+  });
+
   test("the same failure at a different line of the same file matches; another file does not", () => {
     const at = (file: string, line: number) => `AssertionError: expected 1 to be 2\n    at ${ROOT}/${file}:${line}:5`;
     expect(fingerprint(at("test/a.test.ts", 3), "test/a.test.ts")).toBe(fingerprint(at("test/a.test.ts", 30), "test/a.test.ts"));
