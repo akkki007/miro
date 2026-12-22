@@ -10,6 +10,8 @@ import { handoffLanes, readHandoffs, type HandoffLane } from "../tools/handoff.t
 import { loadHistory } from "../tools/history.ts";
 import { estimateImpact } from "../tools/impact.ts";
 import { loadCycles, type ShiftMeta } from "../workflow/shift.ts";
+import { approvalSentence, type ApprovalRecord } from "../reporter/morningReport.ts";
+import { userInfo } from "node:os";
 import { RepoRegistry, type RepoRecord } from "./repos.ts";
 
 export interface UiServerOptions {
@@ -262,7 +264,21 @@ export function createUiServer(opts: UiServerOptions = {}): Server {
       ...(shift ? { shift: shift.shift, dataRunId } : {}),
       groups,
       impact,
+      approval: run.mode === "hunt" && !alive ? approvalView(paths.dir) : null,
     };
+  }
+
+  /** A hunt's approval gate: waiting for a decision, or the decision made (from the CLI, the phone or here). */
+  function approvalView(runDir: string): { waiting: true } | { decided: ApprovalRecord; sentence: string } | null {
+    const decidedFile = join(runDir, "approval.json");
+    if (existsSync(decidedFile)) {
+      const decided = readJson<ApprovalRecord>(decidedFile);
+      return { decided, sentence: approvalSentence(decided) };
+    }
+    const checkpointFile = join(runDir, "pipeline-checkpoint.json");
+    if (!existsSync(checkpointFile)) return null;
+    const cp = readJson<{ checkpoint?: { phase?: string; nextNodeIds?: string[] } }>(checkpointFile).checkpoint;
+    return cp?.phase === "waiting" && cp.nextNodeIds?.includes("human_approval") ? { waiting: true } : null;
   }
 
   function tail(file: string, lines = 40): string {
@@ -369,7 +385,7 @@ export function createUiServer(opts: UiServerOptions = {}): Server {
         res.end(readFileSync(file));
         return;
       }
-      const runMatch = /^\/api\/runs\/([a-z0-9-]+)(\/(stop|resume|report))?$/.exec(path);
+      const runMatch = /^\/api\/runs\/([a-z0-9-]+)(\/(stop|resume|report|approve))?$/.exec(path);
       if (runMatch) {
         const run = loadRuns().find((r) => r.runId === runMatch[1]);
         if (!run) throw new HttpError(404, "Run not found.");
@@ -384,6 +400,14 @@ export function createUiServer(opts: UiServerOptions = {}): Server {
         }
         if (method === "POST" && action === "stop") {
           if (run.pid > 0 && isAlive(run.pid)) process.kill(run.pid, "SIGTERM");
+          return send(200, { ok: true });
+        }
+        if (method === "POST" && action === "approve") {
+          // Same decision path as the CLI and the phone: `nightshift approve`, recorded as made in the web app.
+          const view = runView(run);
+          if (!(view.approval && "waiting" in view.approval)) throw new HttpError(409, "This run is not waiting for approval.");
+          const pid = spawnCli(["approve", run.runId, "--via", "web", "--by", userInfo().username], join(outDir, `${run.runId}.out`));
+          saveRuns(loadRuns().map((r) => (r.runId === run.runId ? { ...r, pid } : r)));
           return send(200, { ok: true });
         }
         if (method === "POST" && action === "resume") {

@@ -762,6 +762,11 @@ svg.i {
   flex-wrap: wrap;
   gap: 8px;
 }
+.approved-note {
+  align-self: center;
+  font-size: 13px;
+  color: var(--ink-2);
+}
 .notes {
   margin: 18px 0 0;
   padding: 0;

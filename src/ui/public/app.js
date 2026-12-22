@@ -215,6 +215,13 @@ function runTop(run) {
     h("div", { class: "actions" },
       run.state === "running" && h("button", { class: "btn-outline danger", type: "button", onclick: () => act(`/api/runs/${id}/stop`, "POST", "Stopping the run. It can resume from its last checkpoint.") }, "Stop"),
       run.state === "stopped" && h("button", { class: "btn-outline", type: "button", onclick: () => act(`/api/runs/${id}/resume`, "POST", "Resuming from the last checkpoint.") }, "Resume"),
+      run.approval?.waiting && h("button", {
+        class: "btn-outline accent",
+        type: "button",
+        onclick: () => confirm("Approve the verified fixes? Nothing is merged: each pull request gets a note, and merging stays with you.")
+          && act(`/api/runs/${id}/approve`, "POST", "Approving. The report will say so in a moment."),
+      }, "Approve fixes"),
+      run.approval?.decided && h("span", { class: "approved-note" }, run.approval.sentence),
       run.hasReport && h("a", { class: "btn-outline accent", href: `/api/runs/${id}/report.html`, target: "_blank", rel: "noopener" }, run.mode === "shift" ? "Shift report" : "Morning report"),
       run.hasReport && h("button", { class: "btn-outline", type: "button", onclick: () => toggleReport(id) }, state.reports[id] ? "Hide markdown" : "Markdown"),
       h("button", { class: "btn-outline", type: "button", onclick: () => toggleLog(id) }, state.logs[id] === undefined ? "Run log" : "Hide log")));

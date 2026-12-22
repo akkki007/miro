@@ -96,6 +96,38 @@ describe("placing the call", () => {
     expect(await placeCallOnce({ statePath, config: {}, twiml: () => "x", log: createLogger(join(dir, "l.jsonl")), runId: "r1" })).toEqual({ state: "skipped", reason: "no call configured" });
     expect(existsSync(statePath)).toBe(false);
   });
+
+  test("two-way when the voice server answers its health check, one-way when it doesn't", async () => {
+    const dir = tempDir("ns-call-mode-");
+    const logPath = join(dir, "l.jsonl");
+    const log = createLogger(logPath);
+    const checked: string[] = [];
+    const place = async (name: string, up: boolean) => {
+      const twilio = fakeTwilio();
+      const healthFn = async (url: string) => (checked.push(url), up);
+      const result = await placeCallOnce({ statePath: join(dir, `${name}.json`), config: { ...config(twilio.fetchFn), voiceUrl: "https://voice.example", healthFn }, twiml: () => "<Response/>", log, runId: name });
+      return { result, form: Object.fromEntries(twilio.calls[0]!.form), state: JSON.parse(readFileSync(join(dir, `${name}.json`), "utf8")) };
+    };
+
+    const twoWay = await place("up", true);
+    expect(twoWay.form).toEqual({ To: OWNER, From: TWILIO_NUMBER, Url: "https://voice.example/voice/answer", Method: "POST" });
+    expect(twoWay.state).toMatchObject({ state: "placed", mode: "two-way" });
+    expect(checked).toEqual(["https://voice.example/voice/health"]);
+
+    const oneWay = await place("down", false);
+    expect(oneWay.form).toEqual({ To: OWNER, From: TWILIO_NUMBER, Twiml: "<Response/>" });
+    expect(oneWay.state).toMatchObject({ state: "placed", mode: "one-way" });
+    const logText = readFileSync(logPath, "utf8");
+    expect(logText).toContain('"type":"call.voice_unreachable","runId":"down"');
+    expect(logText).toContain('"type":"call.dialing","runId":"up","mode":"two-way"');
+  });
+
+  test("the voice URL comes from NIGHTSHIFT_VOICE_PUBLIC_URL, and a bad one is ignored", () => {
+    const base = { TWILIO_ACCOUNT_SID: SID, TWILIO_AUTH_TOKEN: TOKEN, TWILIO_FROM: TWILIO_NUMBER, NIGHTSHIFT_CALL_TO: OWNER };
+    expect(callConfigFromEnv({ ...base, NIGHTSHIFT_VOICE_PUBLIC_URL: "https://abc.trycloudflare.com/" }).voiceUrl).toBe("https://abc.trycloudflare.com");
+    expect(callConfigFromEnv({ ...base, NIGHTSHIFT_VOICE_PUBLIC_URL: "http://abc.trycloudflare.com" }).voiceUrl).toBeUndefined();
+    expect(callConfigFromEnv(base).voiceUrl).toBeUndefined();
+  });
 });
 
 /** A healthy suite needs no model; any call fails the test. */

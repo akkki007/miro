@@ -16,7 +16,8 @@
     "test:coverage": "vitest run --coverage",
     "flake-check": "node src/flake-check.ts",
     "nightshift": "node src/cli.ts",
-    "ui": "node src/ui/server.ts"
+    "ui": "node src/ui/server.ts",
+    "voice": "node src/voice/main.ts"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
