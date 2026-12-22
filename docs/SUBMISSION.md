@@ -15,7 +15,7 @@ _Last updated: Dec 22 (IST), after the green `main` and the first real hunts._
 | 2 | SonarQube Cloud gate **passing on `main`** | ✅ | Gate `OK` on all 5 conditions after `cb221ad`; CI green. Re-check right before submitting |
 | 3 | README explains the agents and how to run them | ✅ | `README.md` |
 | 4 | README lists AI tools besides Tirion | ✅ | "AI tools used" section; Tirion row names what Tirion built. Update it if more is built with Tirion |
-| 5 | **Run log: 6+ hours unattended**, with timestamps | 🟡 | **RUNNING.** `overnight-1` started Dec 22 02:14 IST in the separate clone `Desktop\miro-shift`; 10 cycles, ends about 09:14 IST. Do not touch it. Afterwards copy `runs/overnight-1.jsonl`, `runs/history.json` and the reports into this repo unedited and commit |
+| 5 | **Run log: 6+ hours unattended**, with timestamps | 🟡 | `overnight-1` (Dec 22 02:14 IST) did NOT complete: Windows Update forced two restarts at 06:37 IST after 4.4 h of work (6 fixes in cycle 1, 5 clean cycles; plus a 79 min Modern Standby gap). Kept as honest evidence in `Desktop\miro-shift`. **`overnight-2` is the real attempt**: fresh clone `Desktop\miro-shift2`, 7 h, **STARTED Dec 22 14:02 IST, ends about 21:02 IST**, `--fixer tirion`, laptop on AC, Windows Update paused. Sleep and hibernate are set to never on AC (restore afterwards: sleep was 7200 s) |
 | 6 | Pull-the-plug test | 🟡 | Real `SIGKILL` tests pass in CI; `a1-check` log survived 4 resumes. Do it live once on camera (and ideally inside the 6h shift) |
 | 7 | Demo video, 3 minutes or less | 🔒 | Not recorded. Show: Tirion building, agents working, pull-the-plug, Morning Report |
 | 8 | **Built with Tirion** (the main build tool) | 🟡 | `nightshift doctor` built by Tirion (session `sess_01946a4bfbbff36e`, 9m 06s, 20 tool calls, 3 failed, $0.05, model gpt-6-luna), then reviewed and fixed by hand. Build a second feature with Tirion for a stronger story, and show it in the video |
@@ -47,7 +47,7 @@ _Last updated: Dec 22 (IST), after the green `main` and the first real hunts._
 
 | Field | Status | Notes |
 |---|---|---|
-| Link to the morning report | 🟡 | Reports are generated per run (`reports/<id>.html`). Use the one from the 6h shift. It already has a "what went wrong" section: keep it honest. Link must be reachable, so commit it. A reachable link exists already: the landing page serves the a1-check report at `/report/` (copied into `landing/report/index.html`). Copy the 6h shift's report there once it is committed |
+| Link to the morning report | 🟡 | Reports are generated per run (`reports/<id>.html`). Use the one from the 6h shift. It already has a "what went wrong" section: keep it honest. Link must be reachable, so commit it |
 
 ### Part 3: Feedback (both required)
 
@@ -75,7 +75,7 @@ Honest notes from what we actually saw. Add the team's own experience before sen
 |---|---|---|
 | Star the Omega repo (https://github.com/future-agi/omega) | 🔒 | Each team member, for the draw |
 | Real hunt with a valid key | ✅ | `real-2`: 3 of 7 fixed and verified, 0 rejected by the gate, $0.0098. Not committed (too short to count as evidence) |
-| Hunt with Tirion as the Fixer | ⬜ | Run on one test first. Cheap model: `TIRION_BUILD_BASE_MODEL=gpt-6-luna` (plain id; `openai/gpt-6-luna` is rejected). Default `gpt-6.2-sol` costs ~20x more |
+| Hunt with Tirion as the Fixer | ✅ | `tirion-2` (`runs/tirion-2.jsonl`, `reports/tirion-2.html`): 15 min, 14 fix attempts all `backend: tirion`, 13 passed the Gatekeeper, 1 fix verified 20/20 (`status` timing race), 5 unresolved (verifier blamed the flaky `pricing-random` test for regressions; reviewer rejected `cart` private-cart fixes). Miro-side spend $0.0036; Tirion spend about cents on `gpt-6-luna`. Fixer hardened: build mode, workspace-only access, `fail-on-ask`, 7 min cap, no test running inside Tirion, exit 1 keeps the edit |
 | Mobile check of the web app | ✅ | Checked at 390px width |
 | Clearer error for unsupported repos | ✅ | UI lists the supported frameworks and how each is detected |
 | Reports and `runs/` committed as evidence | ⬜ | Only after the 6h run; never edit logs |
@@ -91,6 +91,8 @@ Honest notes from what we actually saw. Add the team's own experience before sen
 
 ## Change log
 
+- Dec 22 14:02 IST: `overnight-2` started (7 h, Tirion fixer, pid 13100).
+- Dec 22 midday IST: `overnight-1` found dead (Windows Update restart at 06:37 IST). Plan: harden the Tirion fixer, test it, then start `overnight-2` with `--fixer tirion`.
 - Dec 22 02:14 IST: 7h shift `overnight-1` started in `miro-shift`.
 - Dec 22: Tirion built `nightshift doctor` (tests: 145 pass on Linux CI-equivalent).
 - Dec 22: `main` fixed (CI test, Sonar security findings), gate OK. Tirion installed and authenticated. First real hunts run. This file created.
