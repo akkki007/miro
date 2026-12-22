@@ -3,7 +3,7 @@ import { dirname } from "node:path";
 import type { History, TestHistoryEntry, TestState } from "../tools/history.ts";
 import type { ImpactEstimate } from "../tools/impact.ts";
 import type { CycleResult, ShiftMeta } from "../workflow/shift.ts";
-import { REPORT_CSS, esc } from "./morningReportHtml.ts";
+import { clockTag, duration, esc, figures, plural, repoTag, reportPage, sections, splitTestId, testLabel, type SectionParts } from "./reportTheme.ts";
 import { type AlertSummary, savedLine } from "./webhook.ts";
 
 export interface ShiftReportInput {
@@ -12,12 +12,6 @@ export interface ShiftReportInput {
   history: History;
   finishedAt: string;
   reportPath: string;
-}
-
-function duration(a: string, b: string): string {
-  const mins = Math.max(0, Math.round((new Date(b).getTime() - new Date(a).getTime()) / 60_000));
-  const h = Math.floor(mins / 60);
-  return h > 0 ? `${h}h ${mins % 60}m` : `${mins}m`;
 }
 
 const time = (iso: string) => iso.slice(11, 16);
@@ -109,61 +103,99 @@ export function renderShiftReport(input: ShiftReportInput): string {
   return `${lines.join("\n")}\n`;
 }
 
-const stateTag = (s: TestState) => ({ healthy: "fixed", fixed: "fixed", flaky: "warn", regressed: "bad" })[s];
-const CYCLE_TAG: Record<CycleResult["status"], string> = { done: "fixed", failed: "bad", skipped: "" };
+const STATE_TAG: Record<TestState, "pass" | "warn" | "fail"> = { healthy: "pass", fixed: "pass", flaky: "warn", regressed: "fail" };
+const CYCLE_TAG: Record<CycleResult["status"], string> = { done: "pass", failed: "fail", skipped: "" };
+const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
-export function renderShiftReportHtml(input: ShiftReportInput): string {
-  const { meta, cycles, history } = input;
-  const t = totals(cycles);
-  const regressed = regressedDuringShift(history, meta.startedAt);
-  const tests = tracked(history);
-  const regressedHtml = regressed.length
-    ? regressed
-        .map((r) => `<div class="fail"><h3>${esc(r.entry.testId)} <span class="tag ${stateTag(r.entry.state)}">now ${esc(r.entry.state)}</span></h3><p>${esc(time(r.at))} UTC · ${esc(r.reason)}</p></div>`)
-        .join("")
-    : `<div class="empty">No verified fix stopped holding during this shift.</div>`;
-  const strip = tests.length
-    ? `<div class="flow">${tests.map((e) => `<span class="tag ${stateTag(e.state)}" title="${esc(e.testId)} · since ${esc(e.since)}">${esc(e.state)} · ${esc(e.testId.split("::").pop() ?? e.testId)}</span>`).join("")}</div>`
-    : `<div class="empty">No flaky tests have been tracked yet.</div>`;
+type ShiftTotals = ReturnType<typeof totals>;
+
+function shiftLineTwo(t: ShiftTotals): string {
+  if (t.ran === 0) return "No cycle ran overnight.";
+  if (t.fixed === 0 && t.regressions === 0) {
+    return t.unresolved ? `${plural(t.unresolved, "test")} still ${t.unresolved === 1 ? "needs" : "need"} you.` : "A quiet night. Nothing new broke.";
+  }
+  // A no-break space keeps each number on the same line as its noun.
+  const glue = (text: string) => text.replace(" ", "\u00a0");
+  return `${glue(plural(t.fixed, "verified fix", "verified fixes"))}, ${glue(plural(t.regressions, "regression"))} caught.`;
+}
+
+function shiftWrongSection(input: ShiftReportInput, t: ShiftTotals): SectionParts {
+  const { meta } = input;
+  const items = [
+    ...regressedDuringShift(input.history, meta.startedAt).map(
+      (r) => `<li><span><span class="tag fail">Regressed</span></span><span><b>${esc(splitTestId(r.entry.testId).name)}</b> stopped holding at ${clockTag(r.at)}. ${esc(r.reason)} Now ${esc(r.entry.state)}.</span></li>`,
+    ),
+    ...t.failed.map((c) => `<li><span><span class="tag fail">Cycle ${c.cycle}</span></span><span>The cycle failed: ${esc(c.error ?? "no error was recorded")}</span></li>`),
+    ...(meta.resumes > 0
+      ? [`<li><span><span class="tag warn">Crash</span></span><span>The shift was killed and resumed ${plural(meta.resumes, "time")}. Each resume picked up from the last saved checkpoint, and finished cycles were not run again.</span></li>`]
+      : []),
+    ...(t.unresolved ? [`<li><span><span class="tag fail">Unresolved</span></span><span>${plural(t.unresolved, "test")} left unresolved or rejected. Each cycle's report below says what was tried.</span></li>`] : []),
+  ];
+  return {
+    label: "What went wrong",
+    title: items.length ? `${plural(items.length, "thing")} went wrong. <span class="soft">Here they are first.</span>` : `Nothing went wrong. <span class="soft">A quiet night.</span>`,
+    body: items.length ? `<div class="card"><ul class="issues">${items.join("")}</ul></div>` : `<div class="card pad"><p class="ok" style="margin:0">Every cycle finished and every fix held.</p></div>`,
+  };
+}
+
+function cyclesSection(input: ShiftReportInput, t: ShiftTotals): SectionParts {
+  const { meta, cycles } = input;
   const rows = cycles
     .map(
       (c) =>
-        `<tr><td>${c.cycle}</td><td>${esc(time(c.startedAt ?? c.scheduledAt))}</td><td><span class="tag ${CYCLE_TAG[c.status]}">${esc(c.status)}</span></td><td>${c.flaky}</td><td>${c.fixed}</td><td>${c.skipped}</td><td>${c.rechecked}</td><td>${c.regressions.length}</td><td>${c.status === "skipped" ? "" : `<a href="${esc(c.runId)}.html">report</a>`}</td></tr>`,
+        `<tr><td class="num">${c.cycle}</td><td>${clockTag(c.startedAt ?? c.scheduledAt)}</td><td><span class="tag ${CYCLE_TAG[c.status]}">${cap(c.status)}</span></td><td class="num">${c.flaky}</td><td class="num">${c.fixed}</td><td class="num">${c.skipped}</td><td class="num">${c.rechecked}</td><td class="num">${c.regressions.length}</td><td>${c.status === "skipped" ? "" : `<a href="${esc(c.runId)}.html">Open report</a>`}</td></tr>`,
     )
     .join("");
-  const wrongHtml = t.failed.length
-    ? t.failed.map((c) => `<div class="fail"><h3>Cycle ${c.cycle} <span class="tag bad">failed</span></h3><p>${esc(c.error ?? "failed")}</p></div>`).join("")
-    : `<div class="empty">Every cycle that ran finished.</div>`;
+  const table = cycles.length
+    ? `<div class="card pad"><div class="tscroll"><table><thead><tr><th>Cycle</th><th>Started</th><th>Status</th><th>Flaky</th><th>Fixed</th><th>Handled before</th><th>Re-checked</th><th>Regressions</th><th></th></tr></thead><tbody>${rows}</tbody></table></div></div>`
+    : `<div class="card pad empty">No cycle has run yet.</div>`;
+  return {
+    label: "Hour by hour",
+    title: `${plural(t.ran, "cycle")} ran, <span class="soft">one every ${Math.round(meta.intervalMs / 60_000)} min.</span>`,
+    intro: "Each cycle rechecked earlier fixes, looked for new flaky tests and tried to fix them. Every cycle has its own Morning Report with the diffs and the proof.",
+    body: `${table}<div class="safe"><span><b>Nothing was merged.</b> Every fix waits on its own branch for your review.</span></div>`,
+  };
+}
 
-  return `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Shift report — ${esc(meta.shiftId)}</title>
-<style>${REPORT_CSS}
-.flow{display:flex;flex-wrap:wrap;gap:4px}a{color:#1d4ed8}</style></head>
-<body><main><article class="card">
-<div class="hero"><div class="bg"></div><div class="guides"></div>
-<div class="top"><span class="brand">miro</span><small>${esc(meta.shiftId)}</small></div>
-<div class="hb"><h1>Good morning.<em>Here is the whole overnight shift.</em></h1>
-<p class="lede">${t.ran} of ${meta.cycleCount} cycles ran over <b>${esc(duration(meta.startedAt, input.finishedAt))}</b> on <b>${esc(meta.config.repoDir)}</b>, one every ${Math.round(meta.intervalMs / 60_000)} min.</p>
-<p class="sub">Nothing was merged. Every fix waits for your review.</p></div></div>
+function testsSection(input: ShiftReportInput): SectionParts {
+  const tests = tracked(input.history);
+  const counts = STATE_ORDER.map((st) => [st, tests.filter((e) => e.state === st).length] as const).filter(([, n]) => n > 0);
+  const since = (iso: string) => (iso >= input.meta.startedAt ? `changed ${clockTag(iso)}` : "before this shift");
+  const rows = tests
+    .map((e) => `<li><span><span class="tag ${STATE_TAG[e.state]}">${cap(e.state)}</span></span><div>${testLabel(e.testId)}</div><span class="since">${since(e.since)}</span></li>`)
+    .join("");
+  return {
+    label: "Every tracked test",
+    title: tests.length
+      ? `${counts.map(([st, n]) => `${n} ${st}`).join(", ")}. <span class="soft">${plural(tests.length, "test")} watched.</span>`
+      : "No flaky tests have been tracked yet.",
+    intro: tests.length ? "A fixed test stays watched. If its fix stops holding, it turns regressed and shows up first." : undefined,
+    body: tests.length ? `<div class="card"><ul class="issues tests">${rows}</ul></div>` : "",
+  };
+}
 
-<section><p class="eyebrow">The headline</p><h2>${t.fixed} verified fix${t.fixed === 1 ? "" : "es"}, ${t.regressions} regression${t.regressions === 1 ? "" : "s"} caught</h2>
-<div class="stats"><div><div class="n">${t.unresolved}</div><div class="l">tests left unresolved or rejected</div></div><hr>
-<div><div class="n">${meta.resumes}</div><div class="l">crash resume${meta.resumes === 1 ? "" : "s"} survived</div><div class="l2">${t.failed.length} failed cycle${t.failed.length === 1 ? "" : "s"}</div></div></div></section>
-
-<section><p class="eyebrow">What went wrong</p><h2>Regressed since last fix (${regressed.length})</h2>
-<div class="panel">${regressedHtml}</div>
-<div class="panel">${wrongHtml}</div></section>
-
-<section><p class="eyebrow">Every tracked test</p><h2>Test status</h2>
-<div class="panel">${strip}</div></section>
-
-<section><p class="eyebrow">Hour by hour</p><h2>Cycles</h2>
-<div class="panel"><table><thead><tr><th>#</th><th>Time UTC</th><th>Status</th><th>Flaky</th><th>Fixed</th><th>Skipped</th><th>Re-checked</th><th>Regressions</th><th></th></tr></thead><tbody>${rows}</tbody></table></div></section>
-
-<footer>Miro · Night Shift. Shift log: <code style="display:inline;padding:2px 6px">runs/${esc(meta.shiftId)}.jsonl</code></footer>
-</article></main></body></html>
-`;
+export function renderShiftReportHtml(input: ShiftReportInput): string {
+  const { meta, finishedAt } = input;
+  const t = totals(input.cycles);
+  const lede = `While you slept, miro watched ${repoTag(meta.config.repoDir)}: ${t.ran} of ${plural(meta.cycleCount, "cycle")} ran between ${clockTag(meta.startedAt)} and ${clockTag(finishedAt)}. Nothing was merged.`;
+  const summary = figures([
+    { k: "Verified fixes", v: String(t.fixed), c: "waiting for your review", tone: "pass" },
+    { k: "Regressions caught", v: String(t.regressions), c: "by the regression watch", ...(t.regressions ? { tone: "fail" as const } : {}) },
+    { k: "Needs you", v: String(t.unresolved), c: "unresolved or rejected", ...(t.unresolved ? { tone: "fail" as const } : {}) },
+    { k: "Crash resumes", v: String(meta.resumes), c: plural(t.failed.length, "failed cycle"), ...(meta.resumes ? { tone: "warn" as const } : {}) },
+  ]);
+  return reportPage({
+    title: `Shift Report — ${meta.shiftId}`,
+    label: "Shift report",
+    chip: meta.shiftId,
+    dateIso: finishedAt,
+    kicker: `${repoTag(meta.config.repoDir)}<i>/</i>${esc(duration(meta.startedAt, finishedAt))} overnight`,
+    lineTwo: shiftLineTwo(t),
+    lede,
+    summary,
+    body: sections([shiftWrongSection(input, t), cyclesSection(input, t), testsSection(input)]),
+    footer: `Shift log <code>runs/${esc(meta.shiftId)}.jsonl</code>`,
+  });
 }
 
 export function writeShiftReport(input: Omit<ShiftReportInput, "reportPath"> & { reportPath: string }): { reportPath: string; htmlPath: string } {

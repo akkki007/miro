@@ -146,5 +146,5 @@ test("a hunt posts one alert after its report, even when a resume re-runs the wo
   expect(log).not.toContain("very-secret-token");
 
   // The rewritten Morning Report says when the run was resumed.
-  expect(readFileSync(join(env.reportsDir, "alert-run.html"), "utf8")).toMatch(/The run was killed and resumed 1 time \(resumed at \d\d:\d\d UTC\)/);
+  expect(readFileSync(join(env.reportsDir, "alert-run.html"), "utf8")).toMatch(/The run was killed and resumed 1 time \(resumed at <time datetime="[^"]+" data-clock>\d\d:\d\d UTC<\/time>\)/);
 });

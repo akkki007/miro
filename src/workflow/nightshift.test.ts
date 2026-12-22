@@ -190,7 +190,7 @@ describe("End-to-end Night Shift Omega workflow", () => {
     expect(log).toMatch(/"type":"fixer.start".*"backend":"omega"/);
 
     const html = readFileSync(result.reportPath.replace(/\.md$/, ".html"), "utf8");
-    expect(html).toContain("8 hand-offs, 1 sent back for another try");
+    expect(html).toContain('8 hand-offs between the agents, <span class="soft">1 sent back for another try.</span>');
     expect(report).toContain("runner → triage → detective → fixer → gatekeeper → ↩ fixer → gatekeeper → verifier → reporter");
 
     // Checkpoint stays compact (far below 1 MiB)
