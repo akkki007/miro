@@ -21,6 +21,7 @@ import { sendAlertOnce } from "../reporter/webhook.ts";
 import { callEnabled, DEFAULT_VOICE, placeCallOnce } from "../reporter/phoneCall.ts";
 import { shiftBriefing, toTwiml } from "../reporter/voiceBriefing.ts";
 import { createHandoffLogger } from "../tools/handoff.ts";
+import { briefingAudioEnabled, writeBriefingAudioOnce, type Briefing } from "../reporter/briefingAudio.ts";
 import { estimateImpact } from "../tools/impact.ts";
 import { acquireLock, assertRunId, readJson, runPaths, setLatestRun, writeJsonAtomic } from "../runner/runState.ts";
 import { GIT } from "../tools/binaries.ts";
@@ -130,6 +131,7 @@ export function shiftWorkflow(cycleCount: number): AgentWorkflow {
     steps: [
       inputStep(),
       ...cycles,
+      toolStep("shift_briefing_audio", "write_shift_briefing_audio", { arguments: { shiftId: "{{input.shiftId}}" } }),
       toolStep("shift_report", "write_shift_report", { arguments: { shiftId: "{{input.shiftId}}" } }),
       toolStep("shift_alert", "send_shift_alert", { arguments: { shiftId: "{{input.shiftId}}" } }),
       toolStep("shift_call", "call_shift_owner", { arguments: { shiftId: "{{input.shiftId}}" } }),
@@ -352,6 +354,33 @@ async function executeShift(meta: ShiftMeta, env: ShiftEnv, isResume: boolean): 
     },
   });
 
+  const briefingFile = join(paths.dir, "briefing.json");
+  // Before the report: speak the shift's briefing into reports/<shift>.mp3 (optional, once per shift).
+  const writeAudio = tool({
+    name: "write_shift_briefing_audio",
+    description: "Speak the shift's Morning Call briefing into an audio file for the shift report's player, once per shift.",
+    inputSchema: { shiftId: "string" },
+    annotations: { idempotent: true },
+    execute: async ({ shiftId }: { shiftId: string }) => {
+      if (shiftId !== meta.shiftId) throw new Error(`Shift id mismatch: ${shiftId}`);
+      if (env.notify === false || !briefingAudioEnabled(env.briefingAudio)) return { state: "skipped" };
+      const audioFile = `${meta.shiftId}.mp3`;
+      const text = shiftBriefing({ meta, cycles: loadCycles(env.stateDir, meta.shiftId), history: loadHistory(historyPath) }, shiftImpact());
+      const result = await writeBriefingAudioOnce({ audioPath: join(env.reportsDir, audioFile), text, config: env.briefingAudio, log, runId: meta.shiftId });
+      if (result.state === "made" || (result.state === "reused" && !existsSync(briefingFile))) {
+        writeJsonAtomic(briefingFile, { text, audioFile } satisfies Briefing);
+      }
+      return { state: result.state };
+    },
+  });
+
+  /** The briefing the audio step spoke, when its file is still next to the report. */
+  const savedBriefing = (): Briefing | undefined => {
+    if (!existsSync(briefingFile)) return undefined;
+    const b = readJson<Briefing>(briefingFile);
+    return b.audioFile && existsSync(join(env.reportsDir, b.audioFile)) ? b : undefined;
+  };
+
   const writeReport = tool({
     name: "write_shift_report",
     description: "Write the shift report: every cycle, the per-test history, and what regressed or went wrong.",
@@ -359,12 +388,14 @@ async function executeShift(meta: ShiftMeta, env: ShiftEnv, isResume: boolean): 
     annotations: { idempotent: true },
     execute: ({ shiftId }: { shiftId: string }) => {
       if (shiftId !== meta.shiftId) throw new Error(`Shift id mismatch: ${shiftId}`);
+      const briefing = savedBriefing();
       const written = writeShiftReport({
         meta,
         cycles: loadCycles(env.stateDir, meta.shiftId),
         history: loadHistory(historyPath),
         finishedAt: now().toISOString(),
         reportPath,
+        ...(briefing ? { briefing } : {}),
       });
       log.append({ type: "shift.report.written", runId: meta.shiftId, reportPath: written.reportPath });
       return { reportPath: written.reportPath };
@@ -434,6 +465,7 @@ async function executeShift(meta: ShiftMeta, env: ShiftEnv, isResume: boolean): 
 
   const tools = new ToolRegistry();
   tools.register(runCycle);
+  tools.register(writeAudio);
   tools.register(writeReport);
   tools.register(sendAlert);
   tools.register(callOwner);

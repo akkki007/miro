@@ -53,6 +53,7 @@ import { createLogger } from "../tools/log.ts";
 import { type AlertConfig, runAlertSummary, sendAlertOnce } from "../reporter/webhook.ts";
 import { callEnabled, DEFAULT_VOICE, placeCallOnce, type CallConfig } from "../reporter/phoneCall.ts";
 import { runBriefing, toTwiml } from "../reporter/voiceBriefing.ts";
+import { briefingAudioEnabled, writeBriefingAudioOnce, type Briefing, type BriefingAudioConfig } from "../reporter/briefingAudio.ts";
 import { verifyFix } from "../verifier/verify.ts";
 
 export interface NightShiftPipelineMeta {
@@ -112,6 +113,8 @@ export interface NightShiftEnv {
   alert?: AlertConfig;
   /** Morning Call settings (the CLI reads them from TWILIO_* and NIGHTSHIFT_CALL_TO). Incomplete: no call. */
   call?: CallConfig;
+  /** Spoken briefing for the report's player (the CLI reads NIGHTSHIFT_BRIEFING_AUDIO). Off: no audio. */
+  briefingAudio?: BriefingAudioConfig;
   /** Post this run's alert and place its call (default true; a shift's cycles leave both to the shift). */
   notify?: boolean;
   force?: boolean;
@@ -146,7 +149,7 @@ export interface NightShiftResult {
 /**
  * The complete Night Shift Omega workflow:
  *   detect → triage (fingerprint groups) → remediate (Detective + Fixer + Gatekeeper + Verifier + PR, once per group)
- *   → morning_report → alert → call → human_approval → output
+ *   → briefing_audio → morning_report → alert → call → human_approval → output
  *
  * Agent roles, each handing its artifact to the next (logged as `agent.handoff` events):
  *   Runner     detection reruns            → summary.json
@@ -164,6 +167,7 @@ export function nightshiftWorkflow(requireApproval = true): AgentWorkflow {
     toolStep("detect", "run_detect", { arguments: { runId: "{{input.runId}}" } }),
     toolStep("triage", "run_triage", { arguments: { runId: "{{input.runId}}" } }),
     toolStep("remediate", "run_remediation", { arguments: { runId: "{{input.runId}}" } }),
+    toolStep("briefing_audio", "write_briefing_audio", { arguments: { runId: "{{input.runId}}" } }),
     toolStep("morning_report", "write_morning_report", { arguments: { runId: "{{input.runId}}" } }),
     toolStep("alert", "send_alert", { arguments: { runId: "{{input.runId}}" } }),
     toolStep("call", "call_owner", { arguments: { runId: "{{input.runId}}" } }),
@@ -776,6 +780,27 @@ async function executePipeline(
     },
   });
 
+  // Reporter, before writing the report: speak the briefing into reports/<run>.mp3 (optional, once per run).
+  const briefingAudioTool = tool({
+    name: "write_briefing_audio",
+    description: "Speak the Morning Call's briefing into an audio file for the Morning Report's player, once per run.",
+    inputSchema: { runId: "string" },
+    annotations: { idempotent: true },
+    execute: async ({ runId }: { runId: string }) => {
+      if (runId !== meta.runId) throw new Error(`Run id mismatch: ${runId}`);
+      if (env.notify === false || !briefingAudioEnabled(env.briefingAudio)) return { state: "skipped" };
+      const audioFile = `${meta.runId}.mp3`;
+      const text = runBriefing(buildReportInput());
+      const result = await writeBriefingAudioOnce({ audioPath: join(env.reportsDir, audioFile), text, config: env.briefingAudio, log, runId: meta.runId });
+      if (result.state === "made" || result.state === "reused") {
+        // A reused file keeps the transcript it was made from.
+        const file = join(paths.dir, "briefing.json");
+        if (result.state === "made" || !existsSync(file)) writeJsonAtomic(file, { text, audioFile } satisfies Briefing);
+      }
+      return { state: result.state };
+    },
+  });
+
   const writeReportTool = tool({
     name: "write_morning_report",
     description: "Generate the Morning Report Markdown file (and optional GitHub issue).",
@@ -901,13 +926,23 @@ async function executePipeline(
       ...(alreadyHandled.length > 0 ? { alreadyHandled } : {}),
       ...(env.regressions?.length ? { regressions: env.regressions } : {}),
     };
-    return reportInput;
+    const briefing = savedBriefing();
+    return briefing ? { ...reportInput, briefing } : reportInput;
+  }
+
+  /** The briefing the audio step spoke, when its file is still next to the report. */
+  function savedBriefing(): Briefing | undefined {
+    const file = join(paths.dir, "briefing.json");
+    if (!existsSync(file)) return undefined;
+    const b = readJson<Briefing>(file);
+    return b.audioFile && existsSync(join(env.reportsDir, b.audioFile)) ? b : undefined;
   }
 
   const tools = new ToolRegistry();
   tools.register(runDetect);
   tools.register(runTriage);
   tools.register(runRemediation);
+  tools.register(briefingAudioTool);
   tools.register(writeReportTool);
   tools.register(sendAlertTool);
   tools.register(callOwnerTool);

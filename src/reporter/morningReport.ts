@@ -9,6 +9,7 @@ import { formatCiHours, type ImpactEstimate } from "../tools/impact.ts";
 import type { Logger } from "../tools/log.ts";
 import type { VerificationSummary } from "../verifier/verify.ts";
 import { renderMorningReportHtml } from "./morningReportHtml.ts";
+import type { Briefing } from "./briefingAudio.ts";
 import type { GhRunner, PrRecord } from "./pr.ts";
 
 export interface AttemptOutcome {
@@ -59,6 +60,8 @@ export interface MorningReportInput {
   alreadyHandled?: { testId: string; status: "fixed" | "rejected" | "unresolved"; runId: string }[];
   /** Verified fixes that no longer hold (a shift's regression watch). */
   regressions?: { testId: string; fixedIn: string; reason: string }[];
+  /** The spoken briefing (NIGHTSHIFT_BRIEFING_AUDIO): a player and transcript under the deck. */
+  briefing?: Briefing;
 }
 
 const pctRuns = (p: number) => `${Math.round(p * 100)}%`;

@@ -25,6 +25,7 @@ import { keepAwake } from "./tools/keepAwake.ts";
 import { formatDoctor, runDoctor } from "./tools/doctor.ts";
 import { alertConfigFromEnv } from "./reporter/webhook.ts";
 import { callConfigFromEnv } from "./reporter/phoneCall.ts";
+import { briefingAudioConfigFromEnv } from "./reporter/briefingAudio.ts";
 import { callNow } from "./workflow/callNow.ts";
 import { resumeNightShift, startNightShift, type NightShiftResult } from "./workflow/nightshift.ts";
 import { isShift, loadCycles, parseInterval, resumeShift, startShift, type ShiftResult } from "./workflow/shift.ts";
@@ -170,6 +171,8 @@ async function main(argv: string[]): Promise<number> {
   const alert = alertConfigFromEnv(process.env);
   // TWILIO_* and NIGHTSHIFT_CALL_TO (optional): one Morning Call when a hunt's or shift's report is written.
   const call = values["no-call"] ? {} : callConfigFromEnv(process.env);
+  // NIGHTSHIFT_BRIEFING_AUDIO=1 (optional): the same briefing as audio, with a player in the report.
+  const briefingAudio = briefingAudioConfigFromEnv(process.env);
   // NIGHTSHIFT_PRICE_INPUT_PER_M / NIGHTSHIFT_PRICE_OUTPUT_PER_M: the model's prices, so the spend cap is real.
   const prices = pricesFromEnv(process.env);
   // A shift keeps the machine awake while it runs (NIGHTSHIFT_KEEP_AWAKE=0 turns that off).
@@ -224,6 +227,7 @@ async function main(argv: string[]): Promise<number> {
           fixerBackend: fixerOption(values.fixer),
           alert,
           call,
+          briefingAudio,
           prices,
           force: values.force,
         },
@@ -255,6 +259,7 @@ async function main(argv: string[]): Promise<number> {
           fixerBackend: fixerOption(values.fixer),
           alert,
           call,
+          briefingAudio,
           prices,
           force: values.force,
           ...awake,
@@ -267,7 +272,7 @@ async function main(argv: string[]): Promise<number> {
       const runId = pickRun();
       if (isShift(stateDir, runId)) {
         return printShiftResult(
-          await resumeShift(runId, { stateDir, logDir: values["log-dir"], reportsDir, fixerBackend: fixerOption(values.fixer), force: values.force, alert, call, prices, ...awake }),
+          await resumeShift(runId, { stateDir, logDir: values["log-dir"], reportsDir, fixerBackend: fixerOption(values.fixer), force: values.force, alert, call, briefingAudio, prices, ...awake }),
         );
       }
       const paths = runPaths(stateDir, runId);
@@ -279,6 +284,7 @@ async function main(argv: string[]): Promise<number> {
           fixerBackend: fixerOption(values.fixer),
           alert,
           call,
+          briefingAudio,
           prices,
           force: values.force,
         });

@@ -18,6 +18,9 @@ the pull-the-plug test and the demo video. If time runs short, stop at a cut lin
 | 1.3 Omega step + Caller role | ✅ `call_owner` in the hunt, `call_shift_owner` in the shift; one call across a resume (workflow test) |
 | 1.4 `nightshift call`, `--no-call`, doctor, docs | ✅ except the "📞 call placed" line in the report: the report is written *before* the call step, so it can't know yet. Skipped on purpose |
 | 1.5 Real phone test | ⬜ needs the Twilio number and verified caller ID (run `nightshift doctor --online`) |
+| I3.1 Briefing audio | ✅ `src/reporter/briefingAudio.ts`; Omega steps `briefing_audio` (hunt) and `shift_briefing_audio` (shift) run *before* the report, so the report can show the player |
+| I3.2 Player in the report | ✅ player + transcript under the headline (hunt and shift reports). Copy to the landing page's `/report/` is still a manual step |
+| I3 real audio | ⬜ set `NIGHTSHIFT_BRIEFING_AUDIO=1` and run a hunt |
 
 Built by Claude Code, not Tirion (the team's choice); the README's "AI tools used" section says so.
 
