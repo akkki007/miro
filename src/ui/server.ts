@@ -40,7 +40,9 @@ const MIME: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
   ".css": "text/css; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
   ".png": "image/png",
+  ".webp": "image/webp",
   ".svg": "image/svg+xml",
   ".woff2": "font/woff2",
   ".txt": "text/plain; charset=utf-8",
@@ -399,7 +401,8 @@ export function createUiServer(opts: UiServerOptions = {}): Server {
     // Static assets from src/ui/public. "/" is the app shell.
     if (method !== "GET") throw new HttpError(405, "Method not allowed.");
     // Static files are read once at startup, so no file system path is ever built from the request.
-    const wanted = path === "/" ? "index.html" : path.replace(/^\/+/, "");
+    // A path ending in "/" (like /report/) is that folder's index.html.
+    const wanted = `${path.replace(/^\/+/, "")}${path.endsWith("/") ? "index.html" : ""}`;
     const asset = assets.get(wanted);
     if (!asset) throw new HttpError(404, "Not found.");
     res.writeHead(200, { "content-type": asset.type, "cache-control": "no-cache" });

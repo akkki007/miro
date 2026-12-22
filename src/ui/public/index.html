@@ -3,126 +3,561 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="theme-color" content="#1534d3" />
+    <meta name="theme-color" content="#f4f6fb" />
     <title>miro: add your repo, wake up to proven fixes</title>
     <link rel="icon" type="image/png" href="/img/favicon.png" />
-    <link rel="preload" href="/fonts/newsreader.woff2" as="font" type="font/woff2" crossorigin />
-    <link rel="preload" href="/fonts/schibsted-grotesk.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="/fonts/inter.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="/fonts/newsreader-italic.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="stylesheet" href="/app.css" />
     <script>document.documentElement.classList.add(window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches ? "no-motion" : "js");</script>
+    <script src="/vendor/gsap.min.js" defer></script>
+    <script src="/vendor/ScrollTrigger.min.js" defer></script>
+    <script src="/vendor/lenis.min.js" defer></script>
     <script src="/app.js" defer></script>
+    <script src="/site.js" type="module"></script>
   </head>
   <body>
-    <header class="top" data-top>
-      <div class="top-in">
-        <a class="brand" href="/" aria-label="miro home"><img src="/img/logo.png" width="28" height="28" alt="" /><span>miro</span></a>
-        <nav class="nav" aria-label="Sections">
+    <!-- One small icon set, drawn on a 16px grid with a 1.5px stroke. -->
+    <svg width="0" height="0" style="position: absolute" aria-hidden="true">
+      <symbol id="i-moon" viewBox="0 0 16 16"><path d="M13.2 10.1A5.6 5.6 0 0 1 5.9 2.8a5.6 5.6 0 1 0 7.3 7.3Z" /></symbol>
+      <symbol id="i-arrow" viewBox="0 0 16 16"><path d="M5 11 11 5M6 5h5v5" /></symbol>
+      <symbol id="i-check" viewBox="0 0 16 16"><path d="m3.5 8.5 3 3 6-7" /></symbol>
+      <symbol id="i-play" viewBox="0 0 16 16"><path d="M5 3.5v9l7-4.5-7-4.5Z" /></symbol>
+      <symbol id="i-layers" viewBox="0 0 16 16"><path d="m8 2 6 3.2L8 8.4 2 5.2 8 2ZM2 8l6 3.2L14 8M2 10.8 8 14l6-3.2" /></symbol>
+      <symbol id="i-pulse" viewBox="0 0 16 16"><path d="M1.5 8h3l1.6-4 3.4 8 1.6-4h3.4" /></symbol>
+      <symbol id="i-users" viewBox="0 0 16 16"><circle cx="6" cy="5.5" r="2.5" /><path d="M1.8 13.5a4.2 4.2 0 0 1 8.4 0M10.5 3.2a2.4 2.4 0 0 1 0 4.6M12 9.6a4 4 0 0 1 2.3 3.9" /></symbol>
+      <symbol id="i-shield" viewBox="0 0 16 16"><path d="M8 1.8 13 3.6v4c0 3.2-2.1 5.6-5 6.6-2.9-1-5-3.4-5-6.6v-4l5-1.8Z" /><path d="m5.8 8 1.6 1.6 3-3.2" /></symbol>
+      <symbol id="i-doc" viewBox="0 0 16 16"><path d="M4 1.8h5.2L12.5 5v9.2H4V1.8Z" /><path d="M9 1.8v3.4h3.4M6 8.5h4.5M6 11h4.5" /></symbol>
+      <symbol id="i-grid" viewBox="0 0 16 16"><rect x="2" y="2" width="5" height="5" rx="1" /><rect x="9" y="2" width="5" height="5" rx="1" /><rect x="2" y="9" width="5" height="5" rx="1" /><rect x="9" y="9" width="5" height="5" rx="1" /></symbol>
+      <symbol id="i-term" viewBox="0 0 16 16"><rect x="1.8" y="2.5" width="12.4" height="11" rx="2" /><path d="m4.5 6.5 2 1.8-2 1.8M8 10.5h3.5" /></symbol>
+      <symbol id="i-help" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.2" /><path d="M6.2 6.3a1.9 1.9 0 0 1 3.7.6c0 1.3-1.9 1.6-1.9 2.8M8 11.6v.1" /></symbol>
+      <symbol id="i-sun" viewBox="0 0 16 16"><circle cx="8" cy="8" r="3" /><path d="M8 1.5v1.6M8 12.9v1.6M1.5 8h1.6M12.9 8h1.6M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M3.4 12.6l1.1-1.1M11.5 4.5l1.1-1.1" /></symbol>
+      <symbol id="i-run" viewBox="0 0 16 16"><path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h6" /><circle cx="12" cy="11.5" r="1.6" /></symbol>
+      <symbol id="i-git" viewBox="0 0 16 16"><circle cx="4.5" cy="3.5" r="1.6" /><circle cx="4.5" cy="12.5" r="1.6" /><circle cx="11.5" cy="6" r="1.6" /><path d="M4.5 5.1v5.8M11.5 7.6c0 2.4-3.5 2.6-7 3.4" /></symbol>
+      <symbol id="i-search" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.4" /><path d="m10.3 10.3 3.6 3.6" /></symbol>
+      <symbol id="i-wrench" viewBox="0 0 16 16"><path d="M10.4 2.2a3.4 3.4 0 0 0-4.3 4.3L2 10.6V14h3.4l4.1-4.1a3.4 3.4 0 0 0 4.3-4.3l-2 2-2.2-.4-.4-2.2 2-2Z" /></symbol>
+      <symbol id="i-repeat" viewBox="0 0 16 16"><path d="M2.5 7V6a2.5 2.5 0 0 1 2.5-2.5h8.5M11 1.2l2.5 2.3L11 5.8M13.5 9v1A2.5 2.5 0 0 1 11 12.5H2.5M5 14.8l-2.5-2.3L5 10.2" /></symbol>
+      <symbol id="i-cloud" viewBox="0 0 16 16"><path d="M4.6 12.8a3.1 3.1 0 0 1-.4-6.2 4.1 4.1 0 0 1 7.9.9 2.7 2.7 0 0 1-.3 5.3H4.6Z" /></symbol>
+    </svg>
+
+    <header class="nav" data-top>
+      <div class="nav-in">
+        <a class="brand" href="/" aria-label="miro home"><img src="/img/logo.png" alt="" width="28" height="28" />miro</a>
+        <nav class="links" aria-label="Sections">
           <a href="#repos">Repositories</a>
-          <a href="#services">Tonight's steps</a>
-          <a href="https://github.com/akkki007/miro">GitHub</a>
+          <a href="#services">Tonight</a>
+          <a href="#night">How it works</a>
+          <a href="#agents">Agents</a>
+          <a href="#proof">Proof</a>
+          <a href="#faq">FAQ</a>
         </nav>
+        <div class="acts">
+          <a class="gh" href="https://github.com/akkki007/miro">GitHub</a>
+          <a class="btn" href="#add-form">Add a repository</a>
+        </div>
       </div>
     </header>
 
-    <main>
+    <main id="top">
+      <!-- Hero: add a repo, then the demo repo's real night as a product scene over the hills -->
       <section class="hero" aria-labelledby="hero-title">
-        <div class="sky" aria-hidden="true"><span class="dawn"></span></div>
-        <div class="hero-in">
-          <div class="hero-copy">
-            <a class="ready" href="#services" data-ready><i class="pip"></i><span data-ready-text>Checking tonight's steps</span></a>
-            <h1 id="hero-title" data-split>Add your repo. <span class="em">Wake up to proven fixes.</span></h1>
-            <p class="lede">
-              Point miro at a project and the night shift takes over. It reruns your tests in shuffled order, finds the ones that fail at
-              random and fixes the cause. Each fix must pass 200 clean reruns before it reaches you.
-            </p>
-            <form class="add" id="add-form" autocomplete="off">
-              <svg class="add-icon" viewBox="0 0 20 20" aria-hidden="true"><circle cx="6" cy="4.5" r="2" /><circle cx="6" cy="15.5" r="2" /><circle cx="14" cy="6.5" r="2" /><path d="M6 6.5v7M14 8.5C14 12 10 12 6 13.5" /></svg>
-              <input class="field" id="source" name="source" type="text" spellcheck="false" placeholder="https://github.com/you/repo" aria-label="Repository URL or local path" required />
-              <button class="btn-3d" id="add-btn" type="submit"><span>Add repository</span>
-                <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 8h11M9 3.5 13.5 8 9 12.5" /></svg>
-              </button>
-            </form>
-            <p class="error" id="add-error" role="alert" hidden></p>
-            <p class="hint">Public https git URLs are cloned for you. Local folders are used in place.</p>
-            <div class="fw"><span>Works with</span><ul aria-label="Supported test frameworks"><li>Vitest</li><li>Jest</li><li>pytest</li><li>Go test</li><li>JUnit 5</li></ul></div>
-          </div>
+        <div class="wrap hero-head">
+          <h1 id="hero-title" data-split>Add your repo. <em>Wake up to proven fixes.</em></h1>
+          <form class="add" id="add-form" autocomplete="off">
+            <svg class="add-icon" viewBox="0 0 20 20" aria-hidden="true"><circle cx="6" cy="4.5" r="2" /><circle cx="6" cy="15.5" r="2" /><circle cx="14" cy="6.5" r="2" /><path d="M6 6.5v7M14 8.5C14 12 10 12 6 13.5" /></svg>
+            <input class="field" id="source" name="source" type="text" spellcheck="false" placeholder="https://github.com/you/repo" aria-label="Repository URL or local path" required />
+            <button class="btn-3d" id="add-btn" type="submit"><span>Add repository</span>
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 8h11M9 3.5 13.5 8 9 12.5" /></svg>
+            </button>
+          </form>
+          <p class="error" id="add-error" role="alert" hidden></p>
+          <p class="hint">Paste a GitHub link or a folder on this computer.</p>
+          <div class="fw"><span>Works with</span><ul aria-label="Supported test frameworks"><li>Vitest</li><li>Jest</li><li>pytest</li><li>Go test</li><li>JUnit 5</li></ul></div>
+        </div>
 
-          <figure class="tonight" data-tonight>
-            <div class="tonight-art">
-              <svg viewBox="0 0 640 410" role="img" aria-label="Tonight's shift drawn as the moon crossing the sky from 23:00 to 07:00. On the way it passes the six steps in order: Detect, Diagnose, Fix, Gatekeeper, Verify and the Morning report.">
-                <defs>
-                  <radialGradient id="halo"><stop offset="0" stop-color="#ffefc6" stop-opacity=".5" /><stop offset="1" stop-color="#ffefc6" stop-opacity="0" /></radialGradient>
-                  <radialGradient id="sunrise" cx=".5" cy="1" r=".5"><stop offset="0" stop-color="#ffd58c" stop-opacity=".75" /><stop offset=".45" stop-color="#ffefc6" stop-opacity=".22" /><stop offset="1" stop-color="#ffefc6" stop-opacity="0" /></radialGradient>
-                  <clipPath id="above"><rect x="-80" y="-80" width="800" height="410" /></clipPath>
-                </defs>
-                <rect class="glow" x="0" y="30" width="640" height="300" fill="url(#sunrise)" />
-                <path class="arc-dots" d="M84 330A236 236 0 0 1 556 330" />
-                <path class="arc-trail" data-trail d="M84 330A236 236 0 0 1 556 330" pathLength="1" />
-                <g clip-path="url(#above)">
-                  <g class="moon" data-moon transform="translate(84 390)"><circle r="46" fill="url(#halo)" /><circle class="disc" r="15" /></g>
-                </g>
-                <line class="horizon" x1="0" y1="330" x2="640" y2="330" />
-                <g class="ground"><line x1="30" y1="348" x2="610" y2="348" /><line x1="90" y1="372" x2="550" y2="372" /><line x1="160" y1="398" x2="480" y2="398" /></g>
-                <g class="st" data-step="detect" text-anchor="end"><circle class="ping" cx="107.4" cy="227.6" r="8" /><circle class="node" cx="107.4" cy="227.6" r="8" /><text x="91" y="233.5">Detect</text></g>
-                <g class="st" data-step="diagnose" text-anchor="end"><circle class="ping" cx="172.9" cy="145.5" r="8" /><circle class="node" cx="172.9" cy="145.5" r="8" /><text x="158" y="141">Diagnose</text></g>
-                <g class="st" data-step="fix" text-anchor="middle"><circle class="ping" cx="267.5" cy="99.9" r="8" /><circle class="node" cx="267.5" cy="99.9" r="8" /><text x="267.5" y="82">Fix</text></g>
-                <g class="st" data-step="gate" text-anchor="middle"><circle class="ping" cx="372.5" cy="99.9" r="8" /><circle class="node" cx="372.5" cy="99.9" r="8" /><text x="372.5" y="82">Gatekeeper</text></g>
-                <g class="st" data-step="verify"><circle class="ping" cx="467.1" cy="145.5" r="8" /><circle class="node" cx="467.1" cy="145.5" r="8" /><text x="482" y="141">Verify</text></g>
-                <g class="st" data-step="report"><circle class="ping" cx="532.6" cy="227.6" r="8" /><circle class="node" cx="532.6" cy="227.6" r="8" /><text x="549" y="225">Morning<tspan x="549" dy="1.15em">report</tspan></text></g>
-                <text class="clock" x="320" y="292" text-anchor="middle" data-clock><tspan data-hh>23</tspan><tspan class="cc">:</tspan><tspan data-mm>00</tspan></text>
-                <text class="clock-l" x="320" y="316" text-anchor="middle">Tonight's shift</text>
-              </svg>
-              <p class="note" data-note>
-                <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5 6.5 11.5 12.5 4.5" /></svg>Morning report ready. Nothing merges without you.
-              </p>
-            </div>
-            <figcaption>
-              <span data-tonight-cap>Six steps, each saved as it finishes.</span>
-              <button type="button" class="replay" data-replay>Replay the night</button>
-            </figcaption>
-          </figure>
+        <div class="hero-stage">
+          <img class="hills" src="/img/hills.svg" alt="" aria-hidden="true" />
+          <div class="stage-in">
+            <article class="float f-left card" aria-label="Flaky tests found in example run a1-check">
+              <header><b>Flaky tests found</b><span data-flaky-sum>7 of 30</span></header>
+              <ul class="fl" data-flaky-list></ul>
+            </article>
+
+            <figure class="scene" data-scene>
+              <div class="scene-top" aria-hidden="true"><i></i><i></i><i></i><span>example · demo-repo · run a1-check</span></div>
+              <svg
+                data-tower
+                role="img"
+                aria-label="Our demo repo drawn as an office tower at night. Each of its 30 windows is one test. Seven windows flicker red, the flaky tests, until the night shift climbs floor by floor and fixes six of them. One keeps flickering: it needs a person."
+              ></svg>
+              <div class="tip" data-tip hidden><code data-file></code><b data-name></b><span data-how></span></div>
+              <figcaption>
+                <span data-tally>Our demo repo as a building: one window per test, 30 in all. Hover a window.</span>
+                <button type="button" class="replay" data-tower-replay><svg class="ic"><use href="#i-play" /></svg>Replay</button>
+              </figcaption>
+            </figure>
+
+            <article class="float f-right card" aria-label="Outcome of example run a1-check">
+              <header><b>By morning</b><span>run a1-check</span></header>
+              <div class="donut" data-donut style="--k: 0.857">
+                <svg viewBox="0 0 120 120" aria-hidden="true"><circle class="trk" cx="60" cy="60" r="48" /><circle class="val" cx="60" cy="60" r="48" pathLength="100" /></svg>
+                <p><b data-fixed-n>6</b><span>of <i data-flaky-n>7</i> fixed</span></p>
+              </div>
+              <ul class="legend-s">
+                <li><i class="k-ok"></i>Fixed <b data-fixed-n2>6</b></li>
+                <li><i class="k-need"></i>Needs you <b data-needs-n>1</b></li>
+              </ul>
+            </article>
+
+            <article class="float f-bottom card" aria-label="The example run kept going after crashes">
+              <p class="mini-h"><svg class="ic"><use href="#i-repeat" /></svg>Crashed 4 times, kept going</p>
+              <p class="mini-p">It saves after every step, so nothing is lost.</p>
+            </article>
+          </div>
         </div>
       </section>
 
+      <!-- The stack it runs on -->
+      <section class="stackband" aria-labelledby="stack-title">
+        <div class="wrap">
+          <h2 id="stack-title" class="stack-h">Built with tools <em>you can trust</em></h2>
+          <ul class="chips">
+            <li><svg class="ic"><use href="#i-wrench" /></svg>Tirion<span>coding agent</span></li>
+            <li><svg class="ic"><use href="#i-layers" /></svg>Omega<span>durable agents</span></li>
+            <li><svg class="ic"><use href="#i-shield" /></svg>SonarQube Cloud<span>quality gate</span></li>
+            <li><svg class="ic"><use href="#i-cloud" /></svg>OpenAI or OpenRouter<span>models</span></li>
+            <li><svg class="ic"><use href="#i-git" /></svg>Git<span>one branch per fix</span></li>
+          </ul>
+        </div>
+      </section>
+
+      <!-- Your repositories and their runs (live) -->
       <section class="block" id="repos" aria-labelledby="repos-title">
         <div class="wrap">
-          <header class="sh" data-reveal>
-            <h2 id="repos-title">Ready for tonight</h2>
-            <p class="count" data-repo-count></p>
-          </header>
+          <div class="head split">
+            <div>
+              <p class="pill"><svg class="ic"><use href="#i-layers" /></svg>Tonight's list</p>
+              <h2 id="repos-title">Your repositories, <em>ready for tonight.</em></h2>
+            </div>
+            <div class="sh-side">
+              <p>Pick a project and press Start. You can watch each run here as it happens.</p>
+              <p class="count" data-repo-count></p>
+            </div>
+          </div>
           <div class="stack" id="repo-list"></div>
         </div>
       </section>
 
-      <section class="block" id="services" aria-labelledby="services-title">
+      <!-- Tonight's steps (live readiness) -->
+      <section class="block services" id="services" aria-labelledby="services-title">
         <div class="wrap">
-          <header class="sh" data-reveal>
+          <div class="head split">
             <div>
-              <h2 id="services-title">What happens tonight</h2>
-              <p class="intro">Six steps, each saved as it finishes. If the machine dies mid-run, resume picks up at the last saved step, and nothing merges without you.</p>
+              <p class="pill"><svg class="ic"><use href="#i-moon" /></svg>Tonight's shift</p>
+              <h2 id="services-title">What happens <em>tonight.</em></h2>
             </div>
-          </header>
-          <div class="tl">
-            <span class="rail" aria-hidden="true"><i></i></span>
-            <ol class="steps" id="service-list"></ol>
+            <p>Six steps, one after another. A green tick means that step is ready on this computer.</p>
+          </div>
+          <div class="services-in">
+            <figure class="tonight" data-tonight>
+              <div class="tonight-art">
+                <div class="sky" aria-hidden="true"><span class="dawn"></span></div>
+                <p class="win-top" aria-hidden="true"><i></i><i></i><i></i><span>tonight's shift</span></p>
+                <svg viewBox="0 0 640 410" role="img" aria-label="Tonight's shift drawn as the moon crossing the sky from 23:00 to 07:00. On the way it passes the six steps in order: Detect, Diagnose, Fix, Gatekeeper, Verify and the Morning report.">
+                  <defs>
+                    <radialGradient id="halo"><stop offset="0" stop-color="#ffefc6" stop-opacity=".5" /><stop offset="1" stop-color="#ffefc6" stop-opacity="0" /></radialGradient>
+                    <radialGradient id="sunrise" cx=".5" cy="1" r=".5"><stop offset="0" stop-color="#ffd58c" stop-opacity=".6" /><stop offset=".45" stop-color="#ffefc6" stop-opacity=".18" /><stop offset="1" stop-color="#ffefc6" stop-opacity="0" /></radialGradient>
+                    <clipPath id="above"><rect x="-80" y="-80" width="800" height="410" /></clipPath>
+                  </defs>
+                  <rect class="glow" x="0" y="30" width="640" height="300" fill="url(#sunrise)" />
+                  <path class="arc-dots" d="M84 330A236 236 0 0 1 556 330" />
+                  <path class="arc-trail" data-trail d="M84 330A236 236 0 0 1 556 330" pathLength="1" />
+                  <g clip-path="url(#above)">
+                    <g class="moon" data-moon transform="translate(84 390)"><circle r="46" fill="url(#halo)" /><circle class="disc" r="15" /></g>
+                  </g>
+                  <line class="horizon" x1="0" y1="330" x2="640" y2="330" />
+                  <g class="ground"><line x1="30" y1="348" x2="610" y2="348" /><line x1="90" y1="372" x2="550" y2="372" /><line x1="160" y1="398" x2="480" y2="398" /></g>
+                  <g class="st" data-step="detect" text-anchor="end"><circle class="ping" cx="107.4" cy="227.6" r="8" /><circle class="node" cx="107.4" cy="227.6" r="8" /><text x="91" y="233.5">Detect</text></g>
+                  <g class="st" data-step="diagnose" text-anchor="end"><circle class="ping" cx="172.9" cy="145.5" r="8" /><circle class="node" cx="172.9" cy="145.5" r="8" /><text x="158" y="141">Diagnose</text></g>
+                  <g class="st" data-step="fix" text-anchor="middle"><circle class="ping" cx="267.5" cy="99.9" r="8" /><circle class="node" cx="267.5" cy="99.9" r="8" /><text x="267.5" y="82">Fix</text></g>
+                  <g class="st" data-step="gate" text-anchor="middle"><circle class="ping" cx="372.5" cy="99.9" r="8" /><circle class="node" cx="372.5" cy="99.9" r="8" /><text x="372.5" y="82">Gatekeeper</text></g>
+                  <g class="st" data-step="verify"><circle class="ping" cx="467.1" cy="145.5" r="8" /><circle class="node" cx="467.1" cy="145.5" r="8" /><text x="482" y="141">Verify</text></g>
+                  <g class="st" data-step="report"><circle class="ping" cx="532.6" cy="227.6" r="8" /><circle class="node" cx="532.6" cy="227.6" r="8" /><text x="549" y="225">Morning<tspan x="549" dy="1.15em">report</tspan></text></g>
+                  <text class="clock" x="320" y="292" text-anchor="middle" data-clock><tspan data-hh>23</tspan><tspan class="cc">:</tspan><tspan data-mm>00</tspan></text>
+                  <text class="clock-l" x="320" y="316" text-anchor="middle">Tonight's shift</text>
+                </svg>
+                <p class="note" data-note>
+                  <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5 6.5 11.5 12.5 4.5" /></svg>Morning report ready. Nothing merges without you.
+                </p>
+              </div>
+              <figcaption>
+                <span data-tonight-cap>Six steps, each saved as it finishes.</span>
+                <button type="button" class="replay" data-replay>Replay the night</button>
+              </figcaption>
+            </figure>
+            <div class="tl">
+              <span class="rail" aria-hidden="true"><i></i></span>
+              <ol class="steps" id="service-list"></ol>
+            </div>
           </div>
         </div>
+      </section>
+
+      <!-- Why: the problem in numbers, and the agents talking it through -->
+      <section class="why" id="why" aria-labelledby="why-title">
+        <div class="wrap why-in">
+          <div class="why-copy">
+            <p class="pill"><svg class="ic"><use href="#i-pulse" /></svg>Why miro</p>
+            <h2 id="why-title">Some tests fail <em>for no clear reason.</em></h2>
+            <p class="body">
+              They pass one time and fail the next. These are called flaky tests, and they waste a lot of time. miro finds them while
+              you sleep, works out why they fail, and fixes the code.
+            </p>
+            <dl class="kpis">
+              <div><dt>Tests checked</dt><dd data-stat="tests">30</dd></div>
+              <div><dt>Flaky tests found</dt><dd data-stat="flaky">7</dd></div>
+              <div><dt>Fixed</dt><dd data-stat="fixed">6</dd></div>
+              <div><dt>AI cost</dt><dd data-stat="spend">$0.0066</dd></div>
+            </dl>
+            <p class="src-note">From one real run on our demo project.</p>
+          </div>
+          <div class="why-art">
+            <article class="feed card" aria-label="Hand-offs from run a1-check">
+              <header class="feed-top">
+                <span class="av av-run" aria-hidden="true">m</span>
+                <div><b>#night-shift</b><small>demo-repo · run a1-check</small></div>
+                <span class="live"><i></i>Replay</span>
+              </header>
+              <ol class="msgs" data-feed></ol>
+              <footer class="feed-end"><svg class="ic"><use href="#i-sun" /></svg>Report ready. Nothing merged.</footer>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <!-- The night, replayed from the log: pinned while it scrubs -->
+      <section class="night" id="night" aria-labelledby="night-title">
+        <div class="night-pin" data-pin>
+          <div class="wrap">
+            <div class="head split">
+              <div>
+                <p class="pill"><svg class="ic"><use href="#i-play" /></svg>The night, replayed</p>
+                <h2 id="night-title">One night, <em>step by step.</em></h2>
+              </div>
+              <p>
+                A real run on our demo project. We stopped it on purpose four times, and each time it picked up where it left off.
+                Scroll to play it.
+              </p>
+            </div>
+            <div class="board" data-board>
+              <div class="board-top">
+                <p class="elapsed"><b data-elapsed>0:00:00</b><span>into the run</span></p>
+                <p class="now" data-now aria-live="polite"></p>
+              </div>
+              <div class="lanes" data-lanes></div>
+              <div class="axis" data-axis aria-hidden="true"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- The agents, one card each -->
+      <section class="agents" id="agents" aria-labelledby="agents-title">
+        <div class="wrap">
+          <div class="head split">
+            <div>
+              <p class="pill"><svg class="ic"><use href="#i-users" /></svg>Meet the agents</p>
+              <h2 id="agents-title">Seven helpers, <em>each with one job.</em></h2>
+            </div>
+            <p>
+              Each helper does its part and passes the work to the next. Everything is written down, so you can see who did what.
+            </p>
+          </div>
+          <div class="team">
+            <article class="agent card">
+              <span class="badge"><svg class="ic"><use href="#i-run" /></svg></span>
+              <h3>Runner</h3>
+              <p>Runs your tests many times in random order to catch the ones that sometimes fail.</p>
+              <footer><span>Your test tool</span><em class="tag">No AI</em></footer>
+            </article>
+            <article class="agent card">
+              <span class="badge"><svg class="ic"><use href="#i-grid" /></svg></span>
+              <h3>Triage</h3>
+              <p>Groups tests that fail the same way, so one fix can solve them all.</p>
+              <footer><span>Sorts failures</span><em class="tag">No AI</em></footer>
+            </article>
+            <article class="agent card">
+              <span class="badge"><svg class="ic"><use href="#i-search" /></svg></span>
+              <h3>Detective</h3>
+              <p>Reads the failing test and your code, and finds the real cause. It never changes a file.</p>
+              <footer><span>AI model</span><em class="tag">Read only</em></footer>
+            </article>
+            <article class="agent card">
+              <span class="badge"><svg class="ic"><use href="#i-wrench" /></svg></span>
+              <h3>Fixer</h3>
+              <p>Writes the fix in a separate copy of your project, never in your own files.</p>
+              <footer><span>Omega or Tirion</span><em class="tag">Works on a copy</em></footer>
+            </article>
+            <article class="agent card dark wide">
+              <span class="badge"><svg class="ic"><use href="#i-shield" /></svg></span>
+              <h3>Gatekeeper</h3>
+              <p>Checks every fix before you see it. It blocks shortcuts like skipping the test, a second AI must agree the fix is right, and SonarQube checks code quality. A bad fix goes back to the Fixer.</p>
+              <pre class="log"><span>gate.decision</span> rejected · rule: no-longer-timeouts
+<span>gate.decision</span> passed · reviewer 99% · sonar OK</pre>
+              <footer><span>Three checks</span><em class="tag">Can say no</em></footer>
+            </article>
+            <article class="agent card">
+              <span class="badge"><svg class="ic"><use href="#i-repeat" /></svg></span>
+              <h3>Verifier</h3>
+              <p>Runs the fixed test many more times to prove it works, and checks nothing else broke.</p>
+              <footer><span>Repeat runs</span><em class="tag">Proof</em></footer>
+            </article>
+            <article class="agent card">
+              <span class="badge"><svg class="ic"><use href="#i-doc" /></svg></span>
+              <h3>Reporter</h3>
+              <p>Writes a short morning report. It can open a pull request for each fix, but never merges.</p>
+              <footer><span>Morning report</span><em class="tag">Waits for you</em></footer>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <!-- Proof: before and after, dot by dot -->
+      <section class="proof" id="proof" aria-labelledby="proof-title">
+        <div class="wrap">
+          <div class="head center">
+            <p class="pill"><svg class="ic"><use href="#i-check" /></svg>Proof</p>
+            <h2 id="proof-title">Six tests fixed, <em>each passed 20 times in a row.</em></h2>
+            <p>
+              Each dot is one run. Red means the test failed. After the fix, every run passed.
+            </p>
+          </div>
+          <div class="card pad">
+            <div class="chart" data-proof></div>
+            <p class="key" aria-hidden="true">
+              <span><i class="d f"></i>Failed</span><span><i class="d p"></i>Passed, before the fix</span><span><i class="d g"></i>Passed, after the fix</span>
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <!-- Gatekeeper: a cheat sent back, a real fix let through -->
+      <section class="gate" id="gate" aria-labelledby="gate-title">
+        <div class="wrap">
+          <div class="head split">
+            <div>
+              <p class="pill"><svg class="ic"><use href="#i-shield" /></svg>Gatekeeper</p>
+              <h2 id="gate-title">Bad fixes <em>get sent back.</em></h2>
+            </div>
+            <p>
+              A fix that only hides the problem is rejected, and the Fixer has to try again.
+            </p>
+          </div>
+          <div class="pipe" data-pipe>
+            <div class="course" data-course>
+              <div class="g" data-g><b>Shortcut check</b><span data-verdict></span></div>
+              <div class="g" data-g><b>Second opinion</b><span data-verdict></span></div>
+              <div class="g" data-g><b>Code quality</b><span data-verdict></span></div>
+              <div class="tray" data-tray><b>Ready for your review</b><span>On its own branch. Nothing merged.</span></div>
+            </div>
+            <article class="chg bad" data-card="bad">
+              <p class="kind">A bad fix</p>
+              <p class="file" title="test/flaky/jobs.test.ts">jobs.test.ts</p>
+              <pre><span class="del">-  45,</span><span class="add">+  250,</span></pre>
+            </article>
+            <article class="chg good" data-card="good">
+              <p class="kind">A real fix from our run</p>
+              <p class="file" data-good-file></p>
+              <p class="what" data-good-what></p>
+            </article>
+            <p class="stamp" data-stamp role="status">Sent back: it only gave the test more time (45ms to 250ms).</p>
+            <button type="button" class="replay" data-gate-replay><svg class="ic"><use href="#i-play" /></svg>Play it again</button>
+          </div>
+          <div class="checks">
+            <article class="card pad">
+              <span class="step-n">01</span>
+              <h3>Shortcut check</h3>
+              <p>Blocks easy cheats: skipping or deleting tests, weakening checks, retries, extra wait time, and very large changes.</p>
+            </article>
+            <article class="card pad">
+              <span class="step-n">02</span>
+              <h3>Second opinion</h3>
+              <p>Another AI reads the problem and the fix. It must be at least 75% sure the fix solves the real cause.</p>
+              <blockquote data-quote></blockquote>
+            </article>
+            <article class="card pad">
+              <span class="step-n">03</span>
+              <h3>Code quality</h3>
+              <p>SonarQube Cloud checks that the changed files still meet your quality rules.</p>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <!-- The morning report -->
+      <section class="report" id="report" aria-labelledby="report-title">
+        <div class="wrap report-in">
+          <div class="report-copy">
+            <p class="pill"><svg class="ic"><use href="#i-sun" /></svg>Morning report</p>
+            <h2 id="report-title">Wake up to <em>a clear report.</em></h2>
+            <p class="body">Every finished run gets a short report. It says what was fixed, what still needs you, and shows the proof.</p>
+            <ul class="ticks">
+              <li><svg class="ic"><use href="#i-check" /></svg><div><b>What happened</b><span>How many tests were checked, found and fixed.</span></div></li>
+              <li><svg class="ic"><use href="#i-check" /></svg><div><b>What needs you</b><span>The tests it could not fix, and why.</span></div></li>
+              <li><svg class="ic"><use href="#i-check" /></svg><div><b>Proof for each fix</b><span>The cause, the change and the repeat runs.</span></div></li>
+            </ul>
+            <a class="btn" href="/report/" target="_blank" rel="noopener">See an example report<svg class="ic"><use href="#i-arrow" /></svg></a>
+          </div>
+          <div class="stage" data-stage>
+            <a class="paper" href="/report/" target="_blank" rel="noopener" data-paper aria-label="Open the morning report for run a1-check">
+              <img src="/img/report.webp" alt="" width="1200" height="1500" loading="lazy" />
+            </a>
+          </div>
+        </div>
+      </section>
+
+      <!-- Frameworks -->
+      <section class="fwk" id="frameworks" aria-labelledby="fw-title">
+        <div class="wrap">
+          <div class="head split">
+            <div>
+              <p class="pill"><svg class="ic"><use href="#i-layers" /></svg>Frameworks</p>
+              <h2 id="fw-title">Works with <em>five test tools.</em></h2>
+            </div>
+            <p>miro finds your test tool by itself. You do not need to change your tests.</p>
+          </div>
+          <div class="tbl card">
+            <table>
+              <thead>
+                <tr><th scope="col">Test tool</th><th scope="col">How miro spots it</th><th scope="col">How it mixes up the order</th></tr>
+              </thead>
+              <tbody>
+                <tr><th scope="row">Vitest</th><td><code>vitest</code> in package.json, or <code>vitest.config.*</code></td><td><code>--sequence.shuffle --sequence.seed=N</code></td></tr>
+                <tr><th scope="row">Jest</th><td><code>jest</code> in package.json, or <code>jest.config.*</code></td><td><code>--randomize --seed=N</code></td></tr>
+                <tr><th scope="row">pytest</th><td><code>pyproject.toml</code>, <code>pytest.ini</code> or <code>conftest.py</code></td><td>A bundled plugin: modules, then the tests in each</td></tr>
+                <tr><th scope="row">Go test</th><td><code>go.mod</code></td><td><code>go test -shuffle=N</code></td></tr>
+                <tr><th scope="row">JUnit 5</th><td><code>pom.xml</code> (Maven)</td><td>Surefire random order and JUnit's random orderers, one seed</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- The same thing from a terminal -->
+      <section class="cli" id="cli" aria-labelledby="cli-title">
+        <div class="wrap cli-in">
+          <div class="head">
+            <p class="pill"><svg class="ic"><use href="#i-term" /></svg>Prefer the terminal?</p>
+            <h2 id="cli-title">Or run it <em>from a terminal.</em></h2>
+            <p>
+              You need Node 22.18 or newer and an OpenAI or OpenRouter key. A short run costs very little: our demo run cost
+              <span data-spend>$0.0066</span>.
+            </p>
+            <ol class="howto">
+              <li><span>1</span><div><b>Add your AI key</b> to <code>.env</code>, and set a spending limit.</div></li>
+              <li><span>2</span><div><b>Check your computer.</b> <code>doctor</code> tells you if anything is missing.</div></li>
+              <li><span>3</span><div><b>Start the shift and go to sleep.</b> It keeps the computer awake.</div></li>
+            </ol>
+          </div>
+          <div class="code">
+            <div class="code-top"><span class="dots3" aria-hidden="true"><i></i><i></i><i></i></span><span>Terminal</span><button type="button" data-copy="cmds">Copy</button></div>
+            <pre id="cmds"><span class="c"># check the machine</span>
+npm run nightshift -- doctor
+<span class="c"># one full hunt</span>
+npm run nightshift -- hunt --repo ../your-repo
+<span class="c"># hunt every 45 minutes for 7 hours</span>
+npm run nightshift -- shift --hours 7 \
+  --interval 45m --repo ../your-repo
+<span class="c"># carry on after a crash</span>
+npm run nightshift -- resume</pre>
+          </div>
+        </div>
+      </section>
+
+      <!-- FAQ -->
+      <section class="faq" id="faq" aria-labelledby="faq-title">
+        <div class="wrap">
+          <div class="head center">
+            <p class="pill"><svg class="ic"><use href="#i-help" /></svg>Questions</p>
+            <h2 id="faq-title">Common <em>questions.</em></h2>
+          </div>
+          <div class="qa">
+            <details open>
+              <summary>Does miro merge fixes on its own?</summary>
+              <p>No. Every fix waits on its own branch, and a person reviews and merges it. Pull requests are only opened if you turn that on with <code>--publish-prs</code>.</p>
+            </details>
+            <details>
+              <summary>How much does it cost?</summary>
+              <p>Only the AI calls. Our demo run cost <span data-spend>$0.0066</span> for <span data-calls>22</span> calls. You can set a spending limit with <code>--budget-usd</code>, and it holds even after a crash.</p>
+            </details>
+            <details>
+              <summary>What if my computer crashes?</summary>
+              <p>It saves after every step. Press Resume (or run <code>nightshift resume</code>) and it carries on where it stopped.</p>
+            </details>
+            <details>
+              <summary>Can a fix cheat, like skipping the test?</summary>
+              <p>No. The Gatekeeper blocks skipped or deleted tests, weaker checks, retries and extra wait time. A second AI must also agree the fix is right.</p>
+            </details>
+            <details>
+              <summary>Which projects does it work with?</summary>
+              <p>Projects that use Vitest, Jest, pytest, Go test or JUnit 5 (Maven). miro finds the right one by itself.</p>
+            </details>
+            <details>
+              <summary>Where does my code go?</summary>
+              <p>miro runs on your computer. It sends the failing tests and the code around them to the AI provider you choose. SonarQube Cloud is only used if you add a <code>SONAR_TOKEN</code>.</p>
+            </details>
+          </div>
+        </div>
+      </section>
+
+      <!-- Closing call over the hills -->
+      <section class="close" aria-labelledby="close-title">
+        <div class="wrap close-in">
+          <p class="pill"><svg class="ic"><use href="#i-moon" /></svg>See you in the morning</p>
+          <h2 id="close-title">Start tonight. <em>Read the report at breakfast.</em></h2>
+          <p>Each fix waits for you, with proof. Nothing is merged until you say so.</p>
+          <div class="ctas">
+            <a class="btn lg" href="#add-form">Add a repository<svg class="ic"><use href="#i-arrow" /></svg></a>
+            <a class="btn lg ghost" href="#repos">See tonight's list<svg class="ic"><use href="#i-arrow" /></svg></a>
+          </div>
+        </div>
+        <img class="hills" src="/img/hills.svg" alt="" aria-hidden="true" />
       </section>
     </main>
 
     <p class="toast" id="toast" role="status" aria-live="polite"></p>
 
-    <footer class="morning" data-watch>
-      <span class="sun" aria-hidden="true"></span>
-      <div class="wrap">
-        <div class="bye" data-reveal>
-          <h2>See you in the morning.</h2>
-          <p>Start a run before you log off. By breakfast the Morning Report says what was fixed, how each fix was proven and what still needs you.</p>
+    <footer class="foot">
+      <div class="wrap foot-in">
+        <div class="foot-brand">
+          <a class="brand" href="/"><img src="/img/logo.png" alt="" width="26" height="26" />miro</a>
+          <p>AI helpers that fix flaky tests overnight and leave you a report in the morning.</p>
         </div>
-        <div class="sign" data-reveal>
-          <p><img src="/img/logo.png" width="22" height="22" alt="" /><b>miro</b>, a Night Shift hackathon project, built with Tirion, Omega and SonarQube. Nothing is ever auto-merged.</p>
-          <p class="links"><a href="https://github.com/akkki007/miro">Source code</a><a href="https://github.com/akkki007/miro/issues">Report an issue</a></p>
-        </div>
+        <nav aria-label="App">
+          <h3>App</h3>
+          <a href="#add-form">Add a repository</a>
+          <a href="#repos">Repositories</a>
+          <a href="#services">Tonight's steps</a>
+          <a href="/report/" target="_blank" rel="noopener">Example report</a>
+        </nav>
+        <nav aria-label="Project">
+          <h3>Project</h3>
+          <a href="https://github.com/akkki007/miro">Source code</a>
+          <a href="https://github.com/akkki007/miro#readme">README</a>
+          <a href="https://github.com/akkki007/miro/issues">Report an issue</a>
+          <a href="https://github.com/akkki007/miro/blob/main/LICENSE">MIT License</a>
+        </nav>
+        <nav aria-label="Hackathon">
+          <h3>Hackathon</h3>
+          <a href="https://www.wemakedevs.org/hackathons/nightshift">WeMakeDevs Night Shift</a>
+          <a href="https://www.tirioncode.com/">Tirion</a>
+          <a href="https://github.com/future-agi/omega">Omega</a>
+          <a href="https://sonarcloud.io/">SonarQube Cloud</a>
+        </nav>
+      </div>
+      <div class="foot-end">
+        <p>© 2026 miro · Built for the WeMakeDevs Night Shift hackathon · MIT licensed</p>
+        <p>Nothing is ever auto-merged.</p>
       </div>
     </footer>
   </body>

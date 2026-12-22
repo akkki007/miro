@@ -188,11 +188,13 @@ function showReadiness() {
   const total = WORDS[state.services.length] ?? String(state.services.length);
   const ready = WORDS[state.services.length - todo.length] ?? String(state.services.length - todo.length);
   const pill = $("[data-ready]");
-  pill.classList.toggle("ok", todo.length === 0);
-  pill.classList.toggle("todo", todo.length > 0);
-  $("[data-ready-text]").textContent = todo.length === 0
-    ? `All ${total} steps ready for tonight`
-    : `${ready.charAt(0).toUpperCase()}${ready.slice(1)} of ${total} steps ready. ${nameList(todo.map((s) => s.name))} ${todo.length === 1 ? "needs" : "need"} setup.`;
+  if (pill) {
+    pill.classList.toggle("ok", todo.length === 0);
+    pill.classList.toggle("todo", todo.length > 0);
+    $("[data-ready-text]").textContent = todo.length === 0
+      ? `All ${total} steps ready for tonight`
+      : `${ready.charAt(0).toUpperCase()}${ready.slice(1)} of ${total} steps ready. ${nameList(todo.map((s) => s.name))} ${todo.length === 1 ? "needs" : "need"} setup.`;
+  }
   for (const g of document.querySelectorAll("[data-step]")) {
     const s = state.services.find((x) => x.id === g.dataset.step);
     g.classList.toggle("todo", Boolean(s && !s.ready));
@@ -495,8 +497,14 @@ function repoCard(repo) {
       runs.map(runBlock)));
 }
 
+/** Scrolls to an element, through the page's smooth scroller (site.js) when it is running. */
+function scrollToEl(el, offset = -90) {
+  if (globalThis.__lenis) globalThis.__lenis.scrollTo(el, { offset });
+  else el.scrollIntoView({ behavior: motion ? "smooth" : "auto" });
+}
+
 function focusComposer() {
-  $(".hero").scrollIntoView({ behavior: motion ? "smooth" : "auto" });
+  scrollToEl($("#add-form"), -Math.round(innerHeight / 3));
   $("#source").focus({ preventScroll: true });
 }
 
@@ -580,7 +588,7 @@ async function addRepo(e) {
     state.open.add(repo.id);
     await refresh();
     notify(`Added ${repo.name}. Choose how to run it tonight.`);
-    $("#repos").scrollIntoView({ behavior: motion ? "smooth" : "auto" });
+    scrollToEl($("#repos"));
   } catch (x) {
     err.textContent = x.message;
     err.hidden = false;
@@ -670,7 +678,7 @@ function setupNight() {
   if (!fig) return;
   const p = {
     fig,
-    hero: fig.closest(".hero"),
+    hero: fig.closest("section") ?? fig,
     moon: fig.querySelector("[data-moon]"),
     trail: fig.querySelector("[data-trail]"),
     hh: fig.querySelector("[data-hh]"),
@@ -690,10 +698,10 @@ function setupNight() {
   }, { threshold: 0.35 }).observe(fig);
 }
 
-/** The header is clear over the top of the night sky and turns solid as soon as the page scrolls. */
+/** The header sits on the page at the top and lifts onto a white card as soon as the page scrolls. */
 function watchHeader() {
   const top = $("[data-top]");
-  const update = () => top.classList.toggle("solid", globalThis.scrollY > 8);
+  const update = () => top.classList.toggle("solid", globalThis.scrollY > 30);
   update();
   globalThis.addEventListener("scroll", update, { passive: true });
 }

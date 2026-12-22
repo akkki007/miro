@@ -75,14 +75,16 @@ describe("Miro app server", () => {
     const { call } = await start();
     const page = (await call("/")).text;
     const links = [...page.matchAll(/(?:href|src)="(\/[^"#]+)"/g)].map((m) => m[1]);
-    expect(links).toEqual(expect.arrayContaining(["/app.css", "/app.js", "/img/logo.png", "/fonts/newsreader.woff2"]));
+    expect(links).toEqual(expect.arrayContaining(["/app.css", "/app.js", "/img/logo.png", "/fonts/newsreader-italic.woff2"]));
     const css = (await call("/app.css")).text;
     const fonts = [...css.matchAll(/url\("(\/fonts\/[^"]+)"\)/g)].map((m) => m[1]);
     expect(fonts).toHaveLength(4);
     for (const path of [...links, ...fonts]) expect((await call(path)).status, path).toBe(200);
-    expect((await call("/fonts/schibsted-grotesk.woff2")).type).toBe("font/woff2");
+    expect((await call("/fonts/inter.woff2")).type).toBe("font/woff2");
     // The app loads nothing from other sites, so it also works offline.
-    expect(page).not.toMatch(/(?:src|href)="https?:\/\/(?!github\.com\/)/);
+    // Plain <a> links to other sites are fine: they load nothing.
+    expect(page).not.toMatch(/src="https?:\/\//);
+    expect(page).not.toMatch(/<link[^>]+href="https?:\/\//);
   });
 
   test("adds a local repo, rejects duplicates and bad input", async () => {
