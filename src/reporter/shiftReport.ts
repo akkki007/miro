@@ -3,7 +3,7 @@ import { dirname } from "node:path";
 import type { History, TestHistoryEntry, TestState } from "../tools/history.ts";
 import type { ImpactEstimate } from "../tools/impact.ts";
 import type { CycleResult, ShiftMeta } from "../workflow/shift.ts";
-import { clockTag, duration, esc, figures, plural, repoTag, reportPage, sections, splitTestId, testLabel, type SectionParts } from "./reportTheme.ts";
+import { clockTag, counted, duration, esc, figures, icon, plural, repoTag, reportPage, sections, splitTestId, testLabel, type SectionParts } from "./reportTheme.ts";
 import { type AlertSummary, savedLine } from "./webhook.ts";
 
 export interface ShiftReportInput {
@@ -103,39 +103,68 @@ export function renderShiftReport(input: ShiftReportInput): string {
   return `${lines.join("\n")}\n`;
 }
 
-const STATE_TAG: Record<TestState, "pass" | "warn" | "fail"> = { healthy: "pass", fixed: "pass", flaky: "warn", regressed: "fail" };
-const CYCLE_TAG: Record<CycleResult["status"], string> = { done: "pass", failed: "fail", skipped: "" };
+const STATE_TONE: Record<TestState, "pass" | "warn" | "fail"> = { healthy: "pass", fixed: "pass", flaky: "warn", regressed: "fail" };
+const CYCLE_TONE: Record<CycleResult["status"], "pass" | "fail" | "none"> = { done: "pass", failed: "fail", skipped: "none" };
+const TONE_ICON = { pass: "check", fail: "alert", warn: "back" } as const;
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+const stateMark = (tone: "pass" | "warn" | "fail" | "none", text: string) =>
+  `<span class="state ${tone}">${tone === "none" ? "" : icon(TONE_ICON[tone])}${esc(text)}</span>`;
 
 type ShiftTotals = ReturnType<typeof totals>;
 
-function shiftLineTwo(t: ShiftTotals): string {
+/** The finding, as a headline. */
+function shiftHeadline(t: ShiftTotals): string {
   if (t.ran === 0) return "No cycle ran overnight.";
   if (t.fixed === 0 && t.regressions === 0) {
-    return t.unresolved ? `${plural(t.unresolved, "test")} still ${t.unresolved === 1 ? "needs" : "need"} you.` : "A quiet night. Nothing new broke.";
+    return t.unresolved ? `${counted(t.unresolved)} ${t.unresolved === 1 ? "test still needs" : "tests still need"} you.` : "A quiet night. Nothing new broke.";
   }
-  // A no-break space keeps each number on the same line as its noun.
-  const glue = (text: string) => text.replace(" ", "\u00a0");
-  return `${glue(plural(t.fixed, "verified fix", "verified fixes"))}, ${glue(plural(t.regressions, "regression"))} caught.`;
+  return `${counted(t.fixed)} verified ${t.fixed === 1 ? "fix" : "fixes"}. ${counted(t.regressions)} ${t.regressions === 1 ? "regression" : "regressions"} caught.`;
 }
 
-function shiftWrongSection(input: ShiftReportInput, t: ShiftTotals): SectionParts {
+function shiftWrongAside(input: ShiftReportInput, t: ShiftTotals): string {
   const { meta } = input;
+  const item = (tone: "fail" | "warn", lead: string, text: string) => `<li class="${tone}">${icon(tone === "fail" ? "alert" : "back")}<span><b>${lead}</b> ${text}</span></li>`;
   const items = [
-    ...regressedDuringShift(input.history, meta.startedAt).map(
-      (r) => `<li><span><span class="tag fail">Regressed</span></span><span><b>${esc(splitTestId(r.entry.testId).name)}</b> stopped holding at ${clockTag(r.at)}. ${esc(r.reason)} Now ${esc(r.entry.state)}.</span></li>`,
+    ...regressedDuringShift(input.history, meta.startedAt).map((r) =>
+      item("fail", "Regressed.", `<b>${esc(splitTestId(r.entry.testId).name)}</b> stopped holding at ${clockTag(r.at)}. ${esc(r.reason)} Now ${esc(r.entry.state)}.`),
     ),
-    ...t.failed.map((c) => `<li><span><span class="tag fail">Cycle ${c.cycle}</span></span><span>The cycle failed: ${esc(c.error ?? "no error was recorded")}</span></li>`),
+    ...t.failed.map((c) => item("fail", `Cycle ${c.cycle} failed.`, esc(c.error ?? "No error was recorded."))),
     ...(meta.resumes > 0
-      ? [`<li><span><span class="tag warn">Crash</span></span><span>The shift was killed and resumed ${plural(meta.resumes, "time")}. Each resume picked up from the last saved checkpoint, and finished cycles were not run again.</span></li>`]
+      ? [item("warn", "Crashed.", `The shift was killed and resumed ${plural(meta.resumes, "time")}. Each resume picked up from the last saved checkpoint, and finished cycles were not run again.`)]
       : []),
-    ...(t.unresolved ? [`<li><span><span class="tag fail">Unresolved</span></span><span>${plural(t.unresolved, "test")} left unresolved or rejected. Each cycle's report below says what was tried.</span></li>`] : []),
+    ...(t.unresolved ? [item("fail", "Unresolved.", `${plural(t.unresolved, "test")} left unresolved or rejected. Each cycle's report says what was tried.`)] : []),
   ];
-  return {
-    label: "What went wrong",
-    title: items.length ? `${plural(items.length, "thing")} went wrong. <span class="soft">Here they are first.</span>` : `Nothing went wrong. <span class="soft">A quiet night.</span>`,
-    body: items.length ? `<div class="card"><ul class="issues">${items.join("")}</ul></div>` : `<div class="card pad"><p class="ok" style="margin:0">Every cycle finished and every fix held.</p></div>`,
-  };
+  if (!items.length) return `<div class="wrong"><h2>What went wrong</h2><p class="calm">${icon("check")}<span>Every cycle finished and every fix held.</span></p></div>`;
+  return `<div class="wrong"><h2>${counted(items.length)} ${items.length === 1 ? "thing" : "things"} went wrong</h2><ul class="issues">${items.join("")}</ul></div>`;
+}
+
+/** The lead picture: the shift as a strip of time, one block per cycle where it ran, with what it found. */
+function shiftPicture(input: ShiftReportInput): string | undefined {
+  const { meta, cycles } = input;
+  if (!cycles.length) return undefined;
+  const start = Date.parse(meta.startedAt);
+  const end = Math.max(Date.parse(meta.endsAt), Date.parse(input.finishedAt), start + 60_000);
+  const pos = (iso: string) => Math.min(100, Math.max(0, ((Date.parse(iso) - start) / (end - start)) * 100));
+  const blocks = cycles
+    .map((c) => {
+      const from = pos(c.startedAt ?? c.scheduledAt);
+      const w = Math.max(1.2, pos(c.finishedAt) - from);
+      const found = [c.fixed ? `${c.fixed} fixed` : "", c.regressions.length ? plural(c.regressions.length, "regression") : "", c.status === "failed" ? "failed" : ""].filter(Boolean).join(", ");
+      const title = `Cycle ${c.cycle}, ${c.status}${found ? `: ${found}` : ""}`;
+      return `<div class="sc ${c.status}" style="left:${from.toFixed(2)}%;width:${Math.min(w, 100 - from).toFixed(2)}%" title="${esc(title)}"><b>${c.cycle}</b></div>`;
+    })
+    .join("");
+  const notes = cycles
+    .filter((c) => c.status !== "skipped" && (c.fixed || c.regressions.length || c.status === "failed"))
+    .map((c) => {
+      const tone = c.status === "failed" || c.regressions.length ? "fail" : "pass";
+      const text = c.status === "failed" ? "failed" : [c.fixed ? `${c.fixed} fixed` : "", c.regressions.length ? plural(c.regressions.length, "regression") : ""].filter(Boolean).join(", ");
+      return `<li class="${tone}">${icon(tone === "pass" ? "check" : "alert")}<span><b>Cycle ${c.cycle}</b> at ${clockTag(c.startedAt ?? c.scheduledAt)}: ${esc(text)}</span></li>`;
+    })
+    .join("");
+  return `<figure class="picture"><div class="strip" data-reveal><div class="sc-track">${blocks}</div><div class="sc-axis"><span>${clockTag(meta.startedAt)}</span><span>${clockTag(new Date(end).toISOString())}</span></div></div>${
+    notes ? `<ul class="issues sc-notes">${notes}</ul>` : `<p class="calm">${icon("check")}<span>No cycle found anything new.</span></p>`
+  }<figcaption><span class="key"><span><i class="sc-k"></i>Cycle ran</span><span><i class="sc-k failed"></i>Cycle failed</span><span><i class="sc-k skipped"></i>Skipped</span></span></figcaption></figure>`;
 }
 
 function cyclesSection(input: ShiftReportInput, t: ShiftTotals): SectionParts {
@@ -143,58 +172,60 @@ function cyclesSection(input: ShiftReportInput, t: ShiftTotals): SectionParts {
   const rows = cycles
     .map(
       (c) =>
-        `<tr><td class="num">${c.cycle}</td><td>${clockTag(c.startedAt ?? c.scheduledAt)}</td><td><span class="tag ${CYCLE_TAG[c.status]}">${cap(c.status)}</span></td><td class="num">${c.flaky}</td><td class="num">${c.fixed}</td><td class="num">${c.skipped}</td><td class="num">${c.rechecked}</td><td class="num">${c.regressions.length}</td><td>${c.status === "skipped" ? "" : `<a href="${esc(c.runId)}.html">Open report</a>`}</td></tr>`,
+        `<tr><td class="num">${c.cycle}</td><td>${clockTag(c.startedAt ?? c.scheduledAt)}</td><td>${stateMark(CYCLE_TONE[c.status], cap(c.status))}</td><td class="num">${c.flaky}</td><td class="num">${c.fixed}</td><td class="num">${c.skipped}</td><td class="num">${c.rechecked}</td><td class="num">${c.regressions.length}</td><td>${c.status === "skipped" ? "" : `<a href="${esc(c.runId)}.html">Open report</a>`}</td></tr>`,
     )
     .join("");
   const table = cycles.length
-    ? `<div class="card pad"><div class="tscroll"><table><thead><tr><th>Cycle</th><th>Started</th><th>Status</th><th>Flaky</th><th>Fixed</th><th>Handled before</th><th>Re-checked</th><th>Regressions</th><th></th></tr></thead><tbody>${rows}</tbody></table></div></div>`
-    : `<div class="card pad empty">No cycle has run yet.</div>`;
+    ? `<div class="tscroll"><table><thead><tr><th class="num">Cycle</th><th>Started</th><th>Status</th><th class="num">Flaky</th><th class="num">Fixed</th><th class="num">Handled before</th><th class="num">Re-checked</th><th class="num">Regressions</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`
+    : `<p class="empty">No cycle has run yet.</p>`;
   return {
+    id: "cycles",
     label: "Hour by hour",
     title: `${plural(t.ran, "cycle")} ran, <span class="soft">one every ${Math.round(meta.intervalMs / 60_000)} min.</span>`,
     intro: "Each cycle rechecked earlier fixes, looked for new flaky tests and tried to fix them. Every cycle has its own Morning Report with the diffs and the proof.",
-    body: `${table}<div class="safe"><span><b>Nothing was merged.</b> Every fix waits on its own branch for your review.</span></div>`,
+    body: `${table}<p class="calm">${icon("check")}<span><b>Nothing was merged.</b> Every fix waits on its own branch for your review.</span></p>`,
   };
 }
 
-function testsSection(input: ShiftReportInput): SectionParts {
+function trackedSection(input: ShiftReportInput): SectionParts {
   const tests = tracked(input.history);
   const counts = STATE_ORDER.map((st) => [st, tests.filter((e) => e.state === st).length] as const).filter(([, n]) => n > 0);
-  const since = (iso: string) => (iso >= input.meta.startedAt ? `changed ${clockTag(iso)}` : "before this shift");
-  const rows = tests
-    .map((e) => `<li><span><span class="tag ${STATE_TAG[e.state]}">${cap(e.state)}</span></span><div>${testLabel(e.testId)}</div><span class="since">${since(e.since)}</span></li>`)
-    .join("");
+  const since = (iso: string) => (iso >= input.meta.startedAt ? `changed at ${clockTag(iso)}` : "before this shift");
+  const rows = tests.map((e) => `<tr><td>${testLabel(e.testId)}</td><td>${stateMark(STATE_TONE[e.state], cap(e.state))}</td><td class="since">${since(e.since)}</td></tr>`).join("");
   return {
+    id: "tests",
     label: "Every tracked test",
     title: tests.length
       ? `${counts.map(([st, n]) => `${n} ${st}`).join(", ")}. <span class="soft">${plural(tests.length, "test")} watched.</span>`
       : "No flaky tests have been tracked yet.",
     intro: tests.length ? "A fixed test stays watched. If its fix stops holding, it turns regressed and shows up first." : undefined,
-    body: tests.length ? `<div class="card"><ul class="issues tests">${rows}</ul></div>` : "",
+    body: tests.length ? `<table><thead><tr><th>Test</th><th>State</th><th>Since</th></tr></thead><tbody>${rows}</tbody></table>` : "",
   };
 }
 
 export function renderShiftReportHtml(input: ShiftReportInput): string {
   const { meta, finishedAt } = input;
   const t = totals(input.cycles);
-  const lede = `While you slept, miro watched ${repoTag(meta.config.repoDir)}: ${t.ran} of ${plural(meta.cycleCount, "cycle")} ran between ${clockTag(meta.startedAt)} and ${clockTag(finishedAt)}. Nothing was merged.`;
+  const deck = `While you slept, miro watched ${repoTag(meta.config.repoDir)}: ${t.ran} of ${plural(meta.cycleCount, "cycle")} ran between ${clockTag(meta.startedAt)} and ${clockTag(finishedAt)}. Nothing was merged.`;
   const summary = figures([
-    { k: "Verified fixes", v: String(t.fixed), c: "waiting for your review", tone: "pass" },
+    { k: "Verified fixes", v: String(t.fixed), c: "waiting for your review", tone: t.fixed ? "pass" : undefined },
     { k: "Regressions caught", v: String(t.regressions), c: "by the regression watch", ...(t.regressions ? { tone: "fail" as const } : {}) },
-    { k: "Needs you", v: String(t.unresolved), c: "unresolved or rejected", ...(t.unresolved ? { tone: "fail" as const } : {}) },
+    { k: t.unresolved === 1 ? "Needs you" : "Need you", v: String(t.unresolved), c: "unresolved or rejected", ...(t.unresolved ? { tone: "fail" as const } : {}) },
     { k: "Crash resumes", v: String(meta.resumes), c: plural(t.failed.length, "failed cycle"), ...(meta.resumes ? { tone: "warn" as const } : {}) },
   ]);
   return reportPage({
     title: `Shift Report — ${meta.shiftId}`,
-    label: "Shift report",
-    chip: meta.shiftId,
+    paper: "The Morning Report",
+    chip: `Shift ${meta.shiftId}`,
     dateIso: finishedAt,
-    kicker: `${repoTag(meta.config.repoDir)}<i>/</i>${esc(duration(meta.startedAt, finishedAt))} overnight`,
-    lineTwo: shiftLineTwo(t),
-    lede,
+    dateline: [repoTag(meta.config.repoDir), `${esc(duration(meta.startedAt, finishedAt))} overnight`, plural(meta.cycleCount, "cycle")],
+    headline: shiftHeadline(t),
+    deck,
+    aside: shiftWrongAside(input, t),
+    picture: shiftPicture(input),
     summary,
-    body: sections([shiftWrongSection(input, t), cyclesSection(input, t), testsSection(input)]),
-    footer: `Shift log <code>runs/${esc(meta.shiftId)}.jsonl</code>`,
+    body: sections([cyclesSection(input, t), trackedSection(input)]),
+    footer: `Written from the shift log <code>runs/${esc(meta.shiftId)}.jsonl</code>`,
   });
 }
 

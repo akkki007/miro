@@ -228,7 +228,7 @@ npm run data      # re-reads run a1-check and rewrites src/data/run.json
 
 - Every number, dot, bar and quote comes from one real run, `a1-check`: `npm run data` reads its run folder and log into `src/data/run.json`, and the page draws from that file. The one invented piece is the timeout diff the anti-cheat gate turns back: it is marked "Example", and its message is what `checkDiffRules` really returns for that diff.
 - The hero building and its windows are drawn in code (`src/tower.js`, an isometric projection), one window per test in the demo repo.
-- `landing/public/report/index.html` is a copy of `reports/a1-check.html`, served at `/report/`, and `public/img/report.png` is a picture of its first screen. Copy both again after re-rendering that report.
+- `landing/public/report/index.html` is a copy of `reports/a1-check.html`, served at `/report/`, and `public/img/report.webp` is a picture of its front page. Copy both again after re-rendering that report.
 
 ## AI tools used
 

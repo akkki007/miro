@@ -115,12 +115,32 @@ export class TimeAxis {
 }
 
 const iso = (t: number) => new Date(t).toISOString();
+const hhmm = (t: number) => iso(t).slice(11, 16);
+const roleName = (r: string) => r.charAt(0).toUpperCase() + r.slice(1);
+const two = (n: number) => String(n).padStart(2, "0");
 
-function gapLabel(g: Span, resumes: number[]): string {
+/** Elapsed time as h:mm:ss, the chart's clock. */
+export function elapsedClock(msSinceStart: number): string {
+  const s = Math.max(0, Math.round(msSinceStart / 1000));
+  return `${Math.floor(s / 3600)}:${two(Math.floor((s % 3600) / 60))}:${two(s % 60)}`;
+}
+
+function stopLabel(g: Span, resumes: number[]): string {
   const mins = Math.round((g.to - g.from) / MINUTE);
   const length = mins >= 60 ? `${Math.floor(mins / 60)} h ${mins % 60} min` : `${mins} min`;
   const crashed = resumes.some((r) => Math.abs(r - g.to) < 2 * MINUTE);
-  return `${crashed ? "stopped" : "idle"}<br>${length}`;
+  return `${crashed ? "Stopped" : "Idle"}<br>${length}`;
+}
+
+/** Spans that touch or nearly touch (within 1.5 s) become one. */
+function merge(spans: Span[]): Span[] {
+  const out: Span[] = [];
+  for (const s of [...spans].sort((a, b) => a.from - b.from)) {
+    const last = out.at(-1);
+    if (last && s.from <= last.to + 1500) last.to = Math.max(last.to, s.to);
+    else out.push({ ...s });
+  }
+  return out;
 }
 
 export interface TimelineInput {
@@ -128,65 +148,77 @@ export interface TimelineInput {
   finishedAt: string;
   /** When detection handed its summary on: the end of the Runner's reruns. */
   detectionEnd?: string;
-  detectionLabel: string;
-  lanes: { label: string; title: string; lane: HandoffLane; status?: "pass" | "fail" }[];
+  /** What the Runner did, for its bar's tooltip, e.g. "20 shuffled reruns". */
+  detectionLabel?: string;
+  lanes: HandoffLane[];
   resumedAt: string[];
 }
 
 /**
- * The night as a chart: one row for detection and one per test, each bar an agent at work. Long
- * idle stretches (a crash, or waiting) are squeezed and labelled so the work stays readable.
+ * When each agent held work, across every test: the Runner from the start to detection's hand-off,
+ * each agent from receiving work to passing it on, and the Reporter from its last hand-off to the
+ * end. A crash cuts a stretch at the resume, as in `laneSegments`.
+ */
+export function agentSpans(input: TimelineInput): Map<AgentRole, Span[]> {
+  const start = ms(input.startedAt);
+  const end = Math.max(ms(input.finishedAt), start + 1000);
+  const resumes = input.resumedAt.map(ms).filter((t) => !Number.isNaN(t));
+  const byRole = new Map<AgentRole, Span[]>();
+  const add = (role: AgentRole, s: Span) => byRole.set(role, [...(byRole.get(role) ?? []), s]);
+  const detectionEnd = ms(input.detectionEnd);
+  if (!Number.isNaN(detectionEnd) && detectionEnd > start) {
+    const from = Math.max(start, ...resumes.filter((r) => r < detectionEnd));
+    add("runner", { from, to: detectionEnd });
+  }
+  for (const lane of input.lanes) for (const s of laneSegments(lane, resumes)) add(s.role, { from: s.from, to: s.to });
+  const toReporter = input.lanes
+    .flatMap((l) => l.stages.filter((st) => st.role === "reporter").map((st) => ms(st.ts)))
+    .filter((t) => !Number.isNaN(t));
+  if (toReporter.length) add("reporter", { from: Math.max(...toReporter), to: end });
+  for (const [role, spans] of byRole) byRole.set(role, merge(spans));
+  return byRole;
+}
+
+/**
+ * The night as a chart: one row per agent, a bar wherever it held work. Long idle stretches (a
+ * crash, or waiting) are squeezed and labelled so the work stays readable; red lines mark resumes.
+ * The page's script runs a playhead across it, using the axis pieces in `data-pieces`.
  */
 export function timelineHtml(input: TimelineInput): string {
   const start = ms(input.startedAt);
   const end = Math.max(ms(input.finishedAt), start + 1000);
   const resumes = input.resumedAt.map(ms).filter((t) => !Number.isNaN(t));
-  const detectionEnd = ms(input.detectionEnd);
-  const detection: Segment[] = Number.isNaN(detectionEnd) ? [] : [{ role: "runner", from: start, to: detectionEnd }];
-  const rows = input.lanes.map((l) => ({ ...l, segments: laneSegments(l.lane, resumes) }));
+  const byRole = agentSpans(input);
 
   const busy: Span[] = [
-    ...detection,
-    ...rows.flatMap((r) => r.segments),
+    ...[...byRole.values()].flat(),
     ...[...resumes, end].map((t) => ({ from: t - 1000, to: t + 1000 })),
-    ...rows.flatMap((r) => r.lane.stages.map((s) => ms(s.ts)).filter((t) => !Number.isNaN(t)).map((t) => ({ from: t, to: t }))),
+    ...input.lanes.flatMap((l) => l.stages.map((s) => ms(s.ts)).filter((t) => !Number.isNaN(t)).map((t) => ({ from: t, to: t }))),
   ];
   const minGap = Math.max(3 * MINUTE, (end - start) * 0.06);
   const axis = new TimeAxis(start, end, idleGaps(busy, start, end, minGap));
+  const at = (t: number) => axis.pos(t).toFixed(2);
 
-  const bar = (s: Segment) => {
-    const left = axis.pos(s.from);
-    return `<span class="seg r-${s.role}" style="left:${left.toFixed(2)}%;width:${Math.max(0, axis.pos(s.to) - left).toFixed(2)}%" title="${esc(s.role)}"></span>`;
+  const bar = (role: AgentRole, s: Span) => {
+    const x = axis.pos(s.from);
+    const w = Math.max(0.3, axis.pos(s.to) - x);
+    const what = role === "runner" && input.detectionLabel ? `: ${input.detectionLabel}` : "";
+    return `<span class="g-bar" data-x="${x.toFixed(2)}" data-w="${w.toFixed(2)}" style="left:${Math.min(x, 100 - w).toFixed(2)}%;width:${w.toFixed(2)}%" title="${esc(`${roleName(role)}${what}, ${hhmm(s.from)}–${hhmm(s.to)} UTC`)}"></span>`;
   };
-  const row = (label: string, title: string, segments: Segment[], status?: "pass" | "fail") => {
-    const last = segments.at(-1);
-    const endDot = last && status ? `<span class="end ${status}" style="left:${axis.pos(last.to).toFixed(2)}%"></span>` : "";
-    return `<div class="row"><div class="lbl" title="${esc(title)}">${label}</div><div class="track">${segments.map(bar).join("")}${endDot}</div></div>`;
-  };
-
-  const ticks = axis
-    .ticks()
-    .map((t) => `<span class="tick" style="left:${axis.pos(t).toFixed(2)}%">${clockTag(iso(t))}</span>`)
-    .join("");
-  const gaps = axis.gaps
+  const rows = AGENT_ROLES.map(
+    (role) => `<div class="g-row"><span class="g-who">${roleName(role)}</span><div class="g-track">${(byRole.get(role) ?? []).map((s) => bar(role, s)).join("")}</div></div>`,
+  ).join("");
+  const stops = axis.gaps
     .map((g) => {
       const left = axis.pos(g.from);
-      return `<div class="gap" style="left:${left.toFixed(2)}%;width:${(axis.pos(g.to) - left).toFixed(2)}%"><span>${gapLabel(g, resumes)}</span></div>`;
+      return `<div class="g-stop" data-at="${left.toFixed(2)}" style="left:${left.toFixed(2)}%;width:${(axis.pos(g.to) - left).toFixed(2)}%"><span>${stopLabel(g, resumes)}</span></div>`;
     })
     .join("");
-  const resumeLines = resumes.map((r) => `<div class="resume" style="left:${axis.pos(r).toFixed(2)}%" title="resumed at ${esc(iso(r).slice(11, 16))} UTC"></div>`).join("");
+  const resumeLines = resumes.map((r) => `<div class="g-resume" data-at="${at(r)}" style="left:${at(r)}%" title="Resumed at ${esc(hhmm(r))} UTC"></div>`).join("");
 
-  const legend = AGENT_ROLES.map((r) => `<span><i class="r-${r}"></i>${r.charAt(0).toUpperCase()}${r.slice(1)}</span>`).join("");
-  return `<div class="card tl"><div class="head"><div></div><div class="axis">${ticks}</div></div><div class="body">${
-    detection.length ? row(`<b>Detection</b> · ${esc(input.detectionLabel)}`, "Runner: shuffled reruns of the whole suite", detection) : ""
-  }${rows.map((r) => row(r.label, r.title, r.segments, r.status)).join("")}<div class="over">${gaps}${resumeLines}</div></div><div class="legend">${legend}${
-    resumes.length ? `<span><i class="rs"></i>Resumed after a crash</span>` : ""
-  }</div></div>`;
-}
-
-/** A lane's label: the test name, or the lead test and how many share its root cause. */
-export function laneLabel(testId: string | undefined, members = 1): { label: string; title: string } {
-  const { name } = splitTestId(testId ?? "run");
-  const more = members > 1 ? ` <span>+${members - 1}</span>` : "";
-  return { label: `${esc(name)}${more}`, title: testId ?? "run" };
+  const ticks = axis.ticks().filter((t) => axis.pos(t) < 92);
+  const axisHtml = [...ticks, end].map((t) => `<span style="left:${at(t)}%">${clockTag(iso(t))}</span>`).join("");
+  const pieces = axis.pieces.map((p) => [+p.x.toFixed(2), +p.w.toFixed(2), Math.round(p.from - start), Math.round(p.to - start)]);
+  const legend = `<span><i></i>An agent holding the work</span><span><i class="st"></i>Stopped or idle, squeezed to fit</span>${resumes.length ? `<span><i class="rs"></i>Killed, then resumed from the last checkpoint</span>` : ""}`;
+  return `<figure class="night" data-night data-pieces="${esc(JSON.stringify(pieces))}"><div class="night-top"><p class="elapsed"><b data-elapsed>${elapsedClock(end - start).replaceAll(":", `<span class="cn">:</span>`)}</b>from start to report</p></div><div class="gantt">${rows}<div class="g-over">${stops}${resumeLines}<div class="g-head"></div></div></div><div class="g-axis">${axisHtml}</div><figcaption class="legend">${legend}</figcaption></figure>`;
 }

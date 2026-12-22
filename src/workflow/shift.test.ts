@@ -164,8 +164,7 @@ describe("overnight shift", { timeout: 60_000 }, () => {
     expect(shiftReport).toContain("## Regressed since last fix (2)");
     expect(shiftReport).toContain("| Regressions caught by the regression watch | 2 |");
     const shiftHtml = readFileSync(result.reportPath.replace(/\.md$/, ".html"), "utf8");
-    // Numbers are glued to their nouns with no-break spaces.
-    expect(shiftHtml.replaceAll("\u00a0", " ")).toContain("Good morning. <span class=\"then\">2 verified fixes, 2 regressions caught.</span>");
+    expect(shiftHtml).toContain("<h1 data-split>Two verified fixes. Two regressions caught.</h1>");
     expect(shiftHtml).toContain('<a href="shift-t1-c3.html">Open report</a>');
 
     const cycle2 = readFileSync(join(dir, "reports", "shift-t1-c2.md"), "utf8");
