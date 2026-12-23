@@ -4,11 +4,29 @@
  * out. The auth token and phone numbers are secrets: they are never logged, and Twilio's error
  * messages are scrubbed of them.
  */
-import { randomBytes } from "node:crypto";
+import { createHmac, randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { readJson, writeJsonAtomic } from "../runner/runState.ts";
 import type { Logger } from "../tools/log.ts";
 import { checkPublicUrl } from "../voice/config.ts";
+
+export interface RemoteCallPayload {
+  shortBrief?: string;
+  briefing: string;
+  contextJson: string;
+}
+
+export interface RegisteredRemoteCall extends RemoteCallPayload {
+  runId: string;
+  callSid: string;
+  token: string;
+  to?: string;
+}
+
+/** HMAC-SHA256 signature proving a `/voice/register` request comes from someone with `TWILIO_AUTH_TOKEN`. */
+export const signCallRegistration = (authToken: string, rawBody: string): string =>
+  `sha256=${createHmac("sha256", authToken).update(rawBody).digest("hex")}`;
 
 export type CallFetchFn = (
   url: string,
@@ -32,8 +50,10 @@ export interface CallConfig {
    * reads the one-way briefing, so a tunnel that is down never breaks the morning call.
    */
   voiceUrl?: string;
-  /** Checks the voice server through the tunnel (default: GET <voiceUrl>/voice/health, 3 s). */
+  /** Checks the voice server through the tunnel (default: GET <voiceUrl>/voice/health, 8 s). */
   healthFn?: (url: string) => Promise<boolean>;
+  /** Optional hook for registering a two-way call's run context on a remote voice server. */
+  registerFn?: CallFetchFn;
 }
 
 export interface CallState {
@@ -98,17 +118,26 @@ export function checkPhoneNumber(raw: string, name: string): string {
   return raw;
 }
 
+/** One or more comma-separated E.164 phone numbers (e.g. "+918459550071,+919960114113"). */
+export function parsePhoneList(raw: string, name: string): string[] {
+  const parts = raw.split(",").map((p) => p.trim()).filter(Boolean);
+  if (parts.length === 0) throw new Error(`${name} must be a phone number in E.164 format, like +919876543210`);
+  return parts.map((p) => checkPhoneNumber(p, name));
+}
+
 export function checkAccountSid(raw: string): string {
   if (!/^AC[0-9a-fA-F]{32}$/.test(raw)) throw new Error("TWILIO_ACCOUNT_SID must start with AC followed by 32 hex characters");
   return raw;
 }
 
-/** Removes every secret from a message: the token, and both phone numbers. */
+/** Removes every secret from a message: the token, and all phone numbers. */
 export function scrubCallSecrets(msg: string, c: CallConfig): string {
   let out = msg;
+  const phones = c.to ? c.to.split(",").map((p) => p.trim()).filter(Boolean) : [];
   for (const [secret, label] of [
     [c.authToken, "<token>"],
     [c.to, "<owner phone>"],
+    ...phones.map((p) => [p, "<owner phone>"] as const),
     [c.from, "<twilio number>"],
   ] as const) {
     if (secret) out = out.replaceAll(secret, label);
@@ -139,6 +168,8 @@ export async function placeCallOnce(opts: {
   statePath: string;
   config: CallConfig;
   twiml: () => string;
+  /** Optional run context synced to a remote voice server so teammates can receive two-way calls from their own laptops. */
+  remotePayload?: () => RemoteCallPayload;
   log: Logger;
   runId: string;
   now?: () => Date;
@@ -159,10 +190,11 @@ export async function placeCallOnce(opts: {
     return state;
   };
 
+  let recipients: string[];
   try {
     checkAccountSid(config.accountSid);
     checkPhoneNumber(config.from, "TWILIO_FROM");
-    checkPhoneNumber(config.to, "NIGHTSHIFT_CALL_TO");
+    recipients = parsePhoneList(config.to, "NIGHTSHIFT_CALL_TO");
   } catch (err) {
     return fail((err as Error).message);
   }
@@ -174,32 +206,88 @@ export async function placeCallOnce(opts: {
     else opts.log.append({ type: "call.voice_unreachable", runId: opts.runId, note: "voice server did not answer; placing the one-way call" });
   }
   const mode = answerUrl ? "two-way" : "one-way";
-  const token = answerUrl ? randomBytes(24).toString("hex") : undefined;
-  const body = new URLSearchParams(
-    answerUrl ? { To: config.to, From: config.from, Url: `${answerUrl}?t=${token}` } : { To: config.to, From: config.from, Twiml: opts.twiml() },
-  ).toString();
-  writeJsonAtomic(opts.statePath, { state: "dialing", at: now().toISOString(), mode, ...(token ? { token } : {}) } satisfies CallState);
+  const primaryToken = answerUrl ? randomBytes(24).toString("hex") : undefined;
+  writeJsonAtomic(opts.statePath, { state: "dialing", at: now().toISOString(), mode, ...(primaryToken ? { token: primaryToken } : {}) } satisfies CallState);
   opts.log.append({ type: "call.dialing", runId: opts.runId, mode });
   const fetchFn: CallFetchFn = config.fetchFn ?? ((u, init) => fetch(u, init));
-  try {
-    const res = await fetchFn(`${TWILIO_API}/Accounts/${config.accountSid}/Calls.json`, {
-      method: "POST",
-      headers: { authorization: twilioAuth(config), "content-type": "application/x-www-form-urlencoded" },
-      body,
-      signal: AbortSignal.timeout(config.timeoutMs ?? 10_000),
-    });
-    const text = await res.text();
-    if (!res.ok) return fail(twilioReason(text, res.status), res.status);
-    let callSid: string | undefined;
-    try {
-      callSid = (JSON.parse(text) as { sid?: string }).sid;
-    } catch {
-      // Placed, but Twilio's answer could not be read: the call still went out.
+  const registerFn: CallFetchFn | undefined = config.registerFn ?? (config.fetchFn ? undefined : (u, init) => fetch(u, init));
+  let payloadCache: RemoteCallPayload | undefined;
+  const getPayload = (): RemoteCallPayload | undefined => {
+    if (!opts.remotePayload) return undefined;
+    if (!payloadCache) {
+      try { payloadCache = opts.remotePayload(); } catch { return undefined; }
     }
-    const placed: CallState = { state: "placed", at: now().toISOString(), mode, status: res.status, ...(callSid ? { callSid } : {}), ...(token ? { token } : {}) };
-    writeJsonAtomic(opts.statePath, placed);
-    opts.log.append({ type: "call.placed", runId: opts.runId, mode, status: res.status, ...(callSid ? { callSid } : {}) });
-    return placed;
+    return payloadCache;
+  };
+
+  try {
+    let firstPlaced: CallState | undefined;
+    let lastErr: { msg: string; status?: number } | undefined;
+
+    for (let idx = 0; idx < recipients.length; idx++) {
+      const to = recipients[idx]!;
+      const token = idx === 0 ? primaryToken : answerUrl ? randomBytes(24).toString("hex") : undefined;
+      const body = new URLSearchParams(
+        answerUrl ? { To: to, From: config.from, Url: `${answerUrl}?t=${token}` } : { To: to, From: config.from, Twiml: opts.twiml() },
+      ).toString();
+      const res = await fetchFn(`${TWILIO_API}/Accounts/${config.accountSid}/Calls.json`, {
+        method: "POST",
+        headers: { authorization: twilioAuth(config), "content-type": "application/x-www-form-urlencoded" },
+        body,
+        signal: AbortSignal.timeout(config.timeoutMs ?? 10_000),
+      });
+      const text = await res.text();
+      if (!res.ok) {
+        lastErr = { msg: twilioReason(text, res.status), status: res.status };
+        if (recipients.length === 1) return fail(lastErr.msg, lastErr.status);
+        opts.log.append({ type: "call.recipient_failed", runId: opts.runId, status: res.status, error: scrubCallSecrets(lastErr.msg, config) });
+        continue;
+      }
+      let callSid: string | undefined;
+      try {
+        callSid = (JSON.parse(text) as { sid?: string }).sid;
+      } catch {
+        // Placed, but Twilio's answer could not be read: the call still went out.
+      }
+      const placed: CallState = { state: "placed", at: now().toISOString(), mode, status: res.status, ...(callSid ? { callSid } : {}), ...(token ? { token } : {}) };
+      if (!firstPlaced) {
+        firstPlaced = placed;
+        writeJsonAtomic(opts.statePath, placed);
+      } else if (callSid) {
+        writeJsonAtomic(join(dirname(opts.statePath), `call-${callSid}.json`), placed);
+      }
+      opts.log.append({ type: "call.placed", runId: opts.runId, mode, status: res.status, ...(callSid ? { callSid } : {}) });
+
+      // Sync run context to the remote voice server (e.g. AWS) so a call placed from any teammate's laptop works two-way without a local tunnel.
+      if (answerUrl && config.voiceUrl && registerFn && callSid && token) {
+        const extra = getPayload();
+        const regBody = JSON.stringify({
+          runId: opts.runId,
+          callSid,
+          token,
+          to,
+          briefing: extra?.briefing ?? "",
+          contextJson: extra?.contextJson ?? "{}",
+          ...(extra?.shortBrief ? { shortBrief: extra.shortBrief } : {}),
+        } satisfies RegisteredRemoteCall);
+        try {
+          await registerFn(`${config.voiceUrl}/voice/register`, {
+            method: "POST",
+            headers: {
+              "content-type": "application/json",
+              "x-nightshift-signature": signCallRegistration(config.authToken, regBody),
+            },
+            body: regBody,
+            signal: AbortSignal.timeout(5_000),
+          });
+        } catch {
+          // Best-effort sync: if the voice server IS local, local call.json files already authorize the call.
+        }
+      }
+    }
+
+    if (firstPlaced) return firstPlaced;
+    return fail(lastErr?.msg ?? "No recipients could be called", lastErr?.status);
   } catch (err) {
     return fail(err instanceof Error ? err.message : String(err));
   }

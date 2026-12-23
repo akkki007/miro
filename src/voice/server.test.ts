@@ -318,4 +318,65 @@ describe("voice server connection robustness (the mid-call \"could not reach the
     expect(turn.body).toContain("<Gather input=\"speech\"");
     expect(turn.body).toContain("speechModel=\"phone_call\"");
   }, 20_000);
+
+  test("teammate laptop remote registration (/voice/register) enables two-way calls on a shared voice server without local run files", async () => {
+    const { placeCallOnce, signCallRegistration } = await import("../reporter/phoneCall.ts");
+    const { createLogger } = await import("../tools/log.ts");
+    const { base, post } = await voice(env, {
+      answer: async (q, ctx) => `Answered "${q}" using ${JSON.parse(ctx).teammateFact}`,
+    });
+
+    // Unsigned or wrong-signature /voice/register is refused with 403.
+    const badRes = await fetch(`${base}/voice/register`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-nightshift-signature": "sha256=deadbeef" },
+      body: JSON.stringify({ runId: "teammate-run", callSid: newSid(), token: "ab".repeat(24), briefing: "hi", contextJson: "{}" }),
+    });
+    expect(badRes.status).toBe(403);
+
+    // Teammate laptop places a call to +919960114113 using the shared voice server URL.
+    const teammateSid = newSid();
+    const fakeTwilioFetch = async () => ({ ok: true, status: 201, text: async () => JSON.stringify({ sid: teammateSid }) });
+    const placedRes = await placeCallOnce({
+      statePath: join(env.stateDir, "teammate-laptop-call.json"),
+      config: {
+        accountSid: SID,
+        authToken: TOKEN,
+        from: TWILIO_NUMBER,
+        to: "+919960114113",
+        voiceUrl: base.replace("http://", "https://"),
+        healthFn: async () => true,
+        fetchFn: fakeTwilioFetch,
+        registerFn: (_url, init) => fetch(`${base}/voice/register`, init),
+      },
+      twiml: () => "<Response/>",
+      remotePayload: () => ({
+        briefing: "Good morning teammate! Found 2 flaky tests on your laptop.",
+        contextJson: JSON.stringify({
+          teammateFact: "checkout.test.ts race condition",
+          flakyTests: [{ test: "checkout.test.ts" }, { test: "auth.test.ts" }],
+          outcomes: [
+            { test: "checkout.test.ts", status: "fixed" },
+            { test: "auth.test.ts", status: "unresolved" },
+          ],
+        }),
+      }),
+      log: createLogger(join(env.logDir, "teammate-laptop.jsonl")),
+      runId: "teammate-run-99",
+    });
+
+    expect(placedRes).toMatchObject({ state: "placed", mode: "two-way", callSid: teammateSid });
+    const token = "token" in placedRes ? placedRes.token! : "";
+    expect(token.length).toBe(48);
+
+    // Twilio hits the shared voice server (with NO signature, Trial-style, using ?t=<token>) for a run that ONLY existed on the teammate's laptop!
+    const ans = await post(`/voice/answer?t=${token}`, { CallSid: teammateSid, AccountSid: SID }, { signature: null });
+    expect(ans.status).toBe(200);
+    expect(ans.body).toContain("Found 2 flaky tests on your laptop.");
+
+    const ask = await post(`/voice/ask?t=${token}`, { CallSid: teammateSid, AccountSid: SID, SpeechResult: "what broke?" }, { signature: null });
+    expect(ask.status).toBe(200);
+    expect(ask.body).toContain("checkout.test.ts race condition");
+    expect(signCallRegistration(TOKEN, "{}")).toMatch(/^sha256=[0-9a-f]{64}$/);
+  });
 });

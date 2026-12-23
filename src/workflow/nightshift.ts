@@ -54,6 +54,7 @@ import { estimateImpact } from "../tools/impact.ts";
 import { createLogger, type Logger } from "../tools/log.ts";
 import { type AlertConfig, runAlertSummary, sendAlertOnce } from "../reporter/webhook.ts";
 import { callEnabled, DEFAULT_VOICE, placeCallOnce, type CallConfig } from "../reporter/phoneCall.ts";
+import { runContext } from "../voice/answer.ts";
 import { runBriefing, toTwiml } from "../reporter/voiceBriefing.ts";
 import { briefingAudioEnabled, writeBriefingAudioOnce, type Briefing, type BriefingAudioConfig } from "../reporter/briefingAudio.ts";
 import { verifyFix } from "../verifier/verify.ts";
@@ -883,10 +884,12 @@ async function executePipeline(
       if (env.notify === false || !callEnabled(call)) return { state: "skipped" };
       handoffs.send({ from: "reporter", to: "caller", artifact: "spoken briefing of the Morning Report" }, { once: true });
       try {
+        const briefing = runBriefing(buildReportInput());
         const result = await placeCallOnce({
           statePath: join(paths.dir, "call.json"),
           config: call,
-          twiml: () => toTwiml(runBriefing(buildReportInput()), call.voice ?? DEFAULT_VOICE),
+          twiml: () => toTwiml(briefing, call.voice ?? DEFAULT_VOICE),
+          remotePayload: () => ({ briefing, contextJson: runContext(env.stateDir, env.logDir, meta.runId) }),
           log,
           runId: meta.runId,
           now,

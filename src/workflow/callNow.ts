@@ -11,6 +11,7 @@ import { readJson } from "../runner/runState.ts";
 import { loadHistory } from "../tools/history.ts";
 import { estimateImpact } from "../tools/impact.ts";
 import { createLogger } from "../tools/log.ts";
+import { runContext } from "../voice/answer.ts";
 import { loadRunOutcomes, pipelinePaths, type NightShiftPipelineMeta } from "./nightshift.ts";
 import { isShift, loadCycles, loadShiftMeta, shiftImpactEstimate } from "./shift.ts";
 
@@ -67,6 +68,14 @@ export async function callNow(runId: string, opts: CallNowOptions): Promise<Call
     renameSync(statePath, earlier);
     log.append({ type: "call.again", runId, previous: earlier });
   }
-  const result = await placeCallOnce({ statePath, config: call, twiml: () => toTwiml(briefing, call.voice ?? DEFAULT_VOICE), log, runId, now });
+  const result = await placeCallOnce({
+    statePath,
+    config: call,
+    twiml: () => toTwiml(briefing, call.voice ?? DEFAULT_VOICE),
+    remotePayload: () => ({ briefing, contextJson: runContext(opts.stateDir, opts.logDir, runId) }),
+    log,
+    runId,
+    now,
+  });
   return { ...result, briefing };
 }
