@@ -32,6 +32,7 @@ import { approveNightShift, resumeNightShift, startNightShift, type NightShiftRe
 import { approvalSentence } from "./reporter/morningReport.ts";
 import { userInfo } from "node:os";
 import { isShift, loadCycles, parseInterval, resumeShift, startShift, type ShiftResult } from "./workflow/shift.ts";
+import { logSafe } from "./tools/text.ts";
 import config from "../nightshift.config.ts";
 
 const USAGE = `Night Shift: finds, fixes, verifies and gate-checks flaky tests overnight.
@@ -360,16 +361,16 @@ async function main(argv: string[]): Promise<number> {
       const runId = pickRun();
       const targetCall = values.to ? { ...call, to: values.to } : call;
       const result = await callNow(runId, { stateDir, logDir: values["log-dir"], call: targetCall, again: values.again });
-      if (result.briefing) console.log(`Briefing for ${runId}:\n  ${result.briefing}\n`);
+      if (result.briefing) console.log(`Briefing for ${runId}:\n  ${logSafe(result.briefing)}\n`);
       if (result.state === "placed") {
-        console.log(`Calling now (Twilio call ${result.callSid ?? "placed"}). On a trial account, press any key when asked.`);
+        console.log(`Calling now (Twilio call ${logSafe(result.callSid ?? "placed")}). On a trial account, press any key when asked.`);
         return 0;
       }
       if (result.state === "skipped") {
-        console.log(`Not called: ${result.reason}. Use --again to call this run again.`);
+        console.log(`Not called: ${logSafe(result.reason)}. Use --again to call this run again.`);
         return 0;
       }
-      console.error(`The call failed: ${result.error ?? "unknown error"}`);
+      console.error(`The call failed: ${logSafe(result.error ?? "unknown error")}`);
       console.error("Check the settings with: nightshift doctor --online");
       return 1;
     }

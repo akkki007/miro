@@ -32,3 +32,11 @@ export function fencedBlock(text: string): string | undefined {
   if (body.slice(0, 4).toLowerCase() === "json") body = body.slice(4);
   return body.trim();
 }
+
+/**
+ * One line that is safe to log: line breaks and other control characters become spaces,
+ * so text from a request or a remote server cannot forge extra log lines.
+ */
+export function logSafe(value: unknown): string {
+  return String(value).replace(/[\p{Cc}\u2028\u2029]/gu, " ");
+}

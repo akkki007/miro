@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fencedBlock, trimChar, trimEndChar } from "./text.ts";
+import { fencedBlock, logSafe, trimChar, trimEndChar } from "./text.ts";
 
 describe("trimChar", () => {
   it("removes the character from both ends only", () => {
@@ -39,5 +39,14 @@ describe("fencedBlock", () => {
   });
   it("stays fast on a long unclosed fence", () => {
     expect(fencedBlock(`\`\`\`${" ".repeat(200_000)}`)).toBeUndefined();
+  });
+});
+
+describe("logSafe", () => {
+  it("keeps logged text on one line", () => {
+    expect(logSafe("run-1")).toBe("run-1");
+    expect(logSafe("a\r\nfake: line")).toBe("a  fake: line");
+    expect(logSafe("tab\there\u2028x")).toBe("tab here x");
+    expect(logSafe(undefined)).toBe("undefined");
   });
 });

@@ -29,6 +29,7 @@ import { generateGeminiVoiceTurn, runGeminiConversationalTurn } from "./geminiTu
 import { sendReportLinkOnce } from "./sms.ts";
 import { validTwilioSignature } from "./twilioSignature.ts";
 import { upgradeWebSocket } from "./wsFrame.ts";
+import { logSafe } from "../tools/text.ts";
 import type { VoiceConfig } from "./config.ts";
 
 export interface VoiceServerOptions {
@@ -532,7 +533,7 @@ export function createVoiceServer(opts: VoiceServerOptions): Server {
   }
 
   const server = createServer((req, res) => {
-    const url = new URL(req.url ?? "/", "http://voice.local");
+    const url = new URL(req.url ?? "/", "https://voice.local");
     const reply = (status: number, type: string, body: string) => {
       // `connection: close`: Twilio and the tunnel must never reuse a socket this server is about to
       // time out (Node's default 5 s keep-alive races with Twilio's reuse -> "we could not reach the server").
@@ -600,7 +601,7 @@ export function createVoiceServer(opts: VoiceServerOptions): Server {
         });
         const audioUrl = storeAudio(wav);
         prewarmedGreeting.set(targetRunId, audioUrl);
-        console.log(`[voice] Prewarmed Gemini 3.8 Live greeting for ${targetRunId}: ${wav.length} bytes (${audioUrl})`);
+        console.log(`[voice] Prewarmed Gemini 3.8 Live greeting for ${logSafe(targetRunId)}: ${wav.length} bytes (${logSafe(audioUrl)})`);
         reply(200, "text/plain", audioUrl);
       })().catch((err: unknown) => reply(500, "text/plain", err instanceof Error ? err.message : String(err)));
       return;
@@ -609,10 +610,10 @@ export function createVoiceServer(opts: VoiceServerOptions): Server {
     if (audioMatch) {
       const wav = audioClips.get(audioMatch[1]!);
       if (!wav) {
-        console.log(`[voice] GET ${url.pathname} -> 404`);
+        console.log(`[voice] GET ${logSafe(url.pathname)} -> 404`);
         return reply(404, "text/plain", "Not found");
       }
-      console.log(`[voice] GET ${url.pathname} -> 200 (${wav.length} bytes, ua=${req.headers["user-agent"] ?? ""})`);
+      console.log(`[voice] GET ${logSafe(url.pathname)} -> 200 (${wav.length} bytes, ua=${logSafe(req.headers["user-agent"] ?? "")})`);
       res.writeHead(200, {
         "content-type": "audio/wav",
         "content-length": String(wav.length),
@@ -623,7 +624,7 @@ export function createVoiceServer(opts: VoiceServerOptions): Server {
       return;
     }
     if (req.method !== "POST" || !url.pathname.startsWith("/voice/")) {
-      console.log(`[voice] ${req.method} ${url.pathname} -> 404`);
+      console.log(`[voice] ${logSafe(req.method)} ${logSafe(url.pathname)} -> 404`);
       return reply(404, "text/plain", "Not found");
     }
     void (async () => {
@@ -640,14 +641,14 @@ export function createVoiceServer(opts: VoiceServerOptions): Server {
       const expected = runId ? tokenForCall(runId, callSid) : undefined;
       const tokenOk = !sigHeader && Boolean(expected) && given.length === expected?.length && timingSafeEqual(Buffer.from(given), Buffer.from(expected as string));
       if (!signed && !tokenOk) {
-        console.log(`[voice] POST ${url.pathname} -> 403 unauthenticated (hasSig=${Boolean(sigHeader)}, hasToken=${Boolean(given)})`);
+        console.log(`[voice] POST ${logSafe(url.pathname)} -> 403 unauthenticated (hasSig=${Boolean(sigHeader)}, hasToken=${Boolean(given)})`);
         throw new Refused(403, "Bad signature");
       }
       if (!runId) {
-        console.log(`[voice] POST ${url.pathname} -> 403 Unknown call (${callSid})`);
+        console.log(`[voice] POST ${logSafe(url.pathname)} -> 403 Unknown call (${logSafe(callSid)})`);
         throw new Refused(403, "Unknown call");
       }
-      console.log(`[voice] POST ${url.pathname} -> 200 run=${runId} call=${callSid} auth=${signed ? "signature" : "url-token"}`);
+      console.log(`[voice] POST ${logSafe(url.pathname)} -> 200 run=${logSafe(runId)} call=${logSafe(callSid)} auth=${signed ? "signature" : "url-token"}`);
       const startedMs = Date.now();
       const log = createLogger(join(opts.logDir, `${runId}.jsonl`), now);
       let deadline: NodeJS.Timeout | undefined;
@@ -657,7 +658,7 @@ export function createVoiceServer(opts: VoiceServerOptions): Server {
         new Promise<string>((resolve) => {
           deadline = setTimeout(() => {
             log.append({ type: "voice.turn_deadline", runId, callSid, path: url.pathname });
-            console.log(`[voice] ${url.pathname} exceeded 3.2s; replying with a spoken retry`);
+            console.log(`[voice] ${logSafe(url.pathname)} exceeded 3.2s; replying with a spoken retry`);
             resolve(respond(gatherSpeech("Sorry, one quick hiccup on my end. Could you repeat that?")));
           }, 3_200);
         }),
@@ -668,11 +669,11 @@ export function createVoiceServer(opts: VoiceServerOptions): Server {
         const ours = new RegExp(`${publicUrl.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/voice/[a-z-]+(?![a-z-/]|\\?t=)`, "g");
         twiml = twiml.replace(ours, (link) => `${link}?t=${token}`);
       }
-      console.log(`[voice] DONE ${url.pathname} in ${Date.now() - startedMs}ms call=${callSid}`);
+      console.log(`[voice] DONE ${logSafe(url.pathname)} in ${Date.now() - startedMs}ms call=${logSafe(callSid)}`);
       reply(200, "text/xml", twiml);
     })().catch((err: unknown) => {
       if (err instanceof Refused) return reply(err.status, "text/plain", err.message);
-      console.error(`[voice] POST ${url.pathname} -> error:`, err instanceof Error ? err.message : String(err));
+      console.error(`[voice] POST ${logSafe(url.pathname)} -> error:`, logSafe(err instanceof Error ? err.message : String(err)));
       // Something broke mid-call: keep the conversation alive on a turn, hang up only elsewhere.
       const body = url.pathname === "/voice/sts-turn" && opts.geminiLive
         ? respond(gatherSpeech("Sorry, I hit a snag. Could you say that again?"))
@@ -687,10 +688,10 @@ export function createVoiceServer(opts: VoiceServerOptions): Server {
 
   // Twilio Media Streams WebSocket upgrade for Gemini Live Speech-to-Speech (/voice/stream/<callSid>/<token>).
   server.on("upgrade", (req, socket, head) => {
-    const url = new URL(req.url ?? "/", "http://voice.local");
+    const url = new URL(req.url ?? "/", "https://voice.local");
     const match = /^\/voice\/stream\/([^/]+)\/([^/]+)$/.exec(url.pathname);
     if (!opts.geminiLive || !match) {
-      console.log(`[voice] WS upgrade ${url.pathname} -> 404`);
+      console.log(`[voice] WS upgrade ${logSafe(url.pathname)} -> 404`);
       socket.write("HTTP/1.1 404 Not Found\r\n\r\n");
       socket.destroy();
       return;
@@ -701,12 +702,12 @@ export function createVoiceServer(opts: VoiceServerOptions): Server {
     const expected = runId ? tokenForCall(runId, callSid) : undefined;
     const tokenOk = Boolean(expected) && given.length === expected?.length && timingSafeEqual(Buffer.from(given), Buffer.from(expected as string));
     if (!runId || !tokenOk) {
-      console.log(`[voice] WS upgrade ${url.pathname} -> 403 (runId=${Boolean(runId)}, tokenOk=${tokenOk})`);
+      console.log(`[voice] WS upgrade ${logSafe(url.pathname)} -> 403 (runId=${Boolean(runId)}, tokenOk=${tokenOk})`);
       socket.write("HTTP/1.1 403 Forbidden\r\n\r\n");
       socket.destroy();
       return;
     }
-    console.log(`[voice] WS upgrade -> 101 Switching Protocols run=${runId} call=${callSid}`);
+    console.log(`[voice] WS upgrade -> 101 Switching Protocols run=${logSafe(runId)} call=${logSafe(callSid)}`);
     const twilioWs = upgradeWebSocket(req, socket, head);
     if (!twilioWs) {
       socket.destroy();
