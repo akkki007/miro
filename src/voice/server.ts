@@ -15,7 +15,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import { join } from "node:path";
-import { randomBytes, timingSafeEqual } from "node:crypto";
+import { timingSafeEqual } from "node:crypto";
 import { DEFAULT_VOICE, signCallRegistration, type CallConfig, type RegisteredRemoteCall } from "../reporter/phoneCall.ts";
 import { approvalSentence, type ApprovalRecord } from "../reporter/morningReport.ts";
 import { readJson, writeJsonAtomic } from "../runner/runState.ts";
@@ -25,7 +25,7 @@ import { approveNightShift, loadRunOutcomes, pipelinePaths, type ApproveOutcome 
 import { isShift } from "../workflow/shift.ts";
 import { answerQuestion, runContext, type AnswerFn } from "./answer.ts";
 import { attachGeminiLiveBridge, type GeminiLiveConfig } from "./geminiLive.ts";
-import { generateGeminiVoiceTurn, runGeminiConversationalTurn } from "./geminiTurn.ts";
+import { runGeminiConversationalTurn } from "./geminiTurn.ts";
 import { sendReportLinkOnce } from "./sms.ts";
 import { validTwilioSignature } from "./twilioSignature.ts";
 import { upgradeWebSocket } from "./wsFrame.ts";
@@ -180,19 +180,6 @@ export function createVoiceServer(opts: VoiceServerOptions): Server {
       }
     } catch {}
     return "Good morning! Miro here with your night shift brief. Last night's run is wrapped up and ready to discuss. What would you like to know?";
-  };
-  /** In-memory cache of freshly synthesized Gemini Live WAV clips served at GET /voice/audio/<id>.wav. */
-  const audioClips = new Map<string, Buffer>();
-  /** Pre-warmed greeting WAV URL per runId so POST /voice/answer responds in < 20ms (zero silence). */
-  const prewarmedGreeting = new Map<string, string>();
-  const storeAudio = (wav: Buffer): string => {
-    const id = randomBytes(12).toString("hex");
-    audioClips.set(id, wav);
-    if (audioClips.size > 32) {
-      const oldest = audioClips.keys().next().value;
-      if (oldest) audioClips.delete(oldest);
-    }
-    return `${publicUrl}/voice/audio/${id}.wav`;
   };
 
   /** The run a call belongs to, from local call.json files or a signed `/voice/register` from a teammate's machine. */
@@ -578,48 +565,6 @@ export function createVoiceServer(opts: VoiceServerOptions): Server {
         if (err instanceof Refused) return reply(err.status, "text/plain", err.message);
         reply(500, "text/plain", "Registration failed");
       });
-      return;
-    }
-    // Localhost-only prewarm so the Gemini 3.8 Live greeting WAV is ready BEFORE Twilio dials (<20ms /voice/answer).
-    if (req.method === "POST" && url.pathname === "/voice/prewarm" && (req.socket.remoteAddress === "127.0.0.1" || req.socket.remoteAddress === "::1")) {
-      const targetRunId = url.searchParams.get("runId") ?? "";
-      if (!opts.geminiLive || !targetRunId) return reply(400, "text/plain", "Missing geminiLive or runId");
-      void (async () => {
-        const log = createLogger(join(opts.logDir, `${targetRunId}.jsonl`), now);
-        let briefing = "Last night's run is ready to discuss.";
-        try { briefing = briefingFor(opts.stateDir, opts.logDir, targetRunId); } catch {}
-        const wav = await generateGeminiVoiceTurn({
-          gemini: opts.geminiLive!,
-          runId: targetRunId,
-          callSid: "prewarm",
-          briefing,
-          contextJson: runContext(opts.stateDir, opts.logDir, targetRunId),
-          userPrompt: "The owner just picked up the phone. Greet them warmly in 2-3 natural sentences with last night's briefing and invite them to ask anything or tell Tirion how to fix the remaining test.",
-          log,
-          tools: liveToolsFor(targetRunId, "prewarm", log),
-        });
-        const audioUrl = storeAudio(wav);
-        prewarmedGreeting.set(targetRunId, audioUrl);
-        console.log(`[voice] Prewarmed Gemini 3.8 Live greeting for ${targetRunId}: ${wav.length} bytes (${audioUrl})`);
-        reply(200, "text/plain", audioUrl);
-      })().catch((err: unknown) => reply(500, "text/plain", err instanceof Error ? err.message : String(err)));
-      return;
-    }
-    const audioMatch = req.method === "GET" ? /^\/voice\/audio\/([0-9a-f]{24})\.wav$/.exec(url.pathname) : null;
-    if (audioMatch) {
-      const wav = audioClips.get(audioMatch[1]!);
-      if (!wav) {
-        console.log(`[voice] GET ${url.pathname} -> 404`);
-        return reply(404, "text/plain", "Not found");
-      }
-      console.log(`[voice] GET ${url.pathname} -> 200 (${wav.length} bytes, ua=${req.headers["user-agent"] ?? ""})`);
-      res.writeHead(200, {
-        "content-type": "audio/wav",
-        "content-length": String(wav.length),
-        "accept-ranges": "bytes",
-        "cache-control": "no-store",
-      });
-      res.end(wav);
       return;
     }
     if (req.method !== "POST" || !url.pathname.startsWith("/voice/")) {

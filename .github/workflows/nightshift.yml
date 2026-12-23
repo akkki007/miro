@@ -36,6 +36,10 @@ jobs:
     env:
       OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
       OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+      OMEGA_MODEL_API_KEY: ${{ secrets.OMEGA_MODEL_API_KEY }}
+      OMEGA_MODEL_BASE_URL: ${{ secrets.OMEGA_MODEL_BASE_URL }}
+      NIGHTSHIFT_FIXER_MODEL: ${{ secrets.OPENAI_API_KEY != '' && 'gpt-6-luna' || 'gemini-2.5-flash' }}
+      NIGHTSHIFT_REVIEWER_MODEL: ${{ secrets.OPENAI_API_KEY != '' && 'gpt-6-luna' || 'gemini-2.5-flash-lite' }}
       NIGHTSHIFT_WEBHOOK_URL: ${{ secrets.NIGHTSHIFT_WEBHOOK_URL }}
       SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
       NIGHTSHIFT_FIXER: omega
@@ -47,11 +51,11 @@ jobs:
       - name: Check for a model key
         id: key
         run: |
-          if [ -n "$OPENAI_API_KEY" ] || [ -n "$OPENROUTER_API_KEY" ]; then
+          if [ -n "$OPENAI_API_KEY" ] || [ -n "$OPENROUTER_API_KEY" ] || [ -n "$OMEGA_MODEL_API_KEY" ]; then
             echo "ready=true" >> "$GITHUB_OUTPUT"
           else
             echo "ready=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::No OPENAI_API_KEY or OPENROUTER_API_KEY secret is set, so the Night Shift hunt was skipped."
+            echo "::notice::No model API key secret is set, so the Night Shift hunt was skipped."
           fi
 
       - uses: actions/checkout@v7.0.1
