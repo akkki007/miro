@@ -19,6 +19,7 @@ import type { NightShiftConfig } from "../config.ts";
 import { shiftAlertSummary, writeShiftReport } from "../reporter/shiftReport.ts";
 import { sendAlertOnce } from "../reporter/webhook.ts";
 import { callEnabled, DEFAULT_VOICE, placeCallOnce } from "../reporter/phoneCall.ts";
+import { runContext } from "../voice/answer.ts";
 import { shiftBriefing, toTwiml } from "../reporter/voiceBriefing.ts";
 import { createHandoffLogger } from "../tools/handoff.ts";
 import { briefingAudioEnabled, writeBriefingAudioOnce, type Briefing } from "../reporter/briefingAudio.ts";
@@ -445,11 +446,12 @@ async function executeShift(meta: ShiftMeta, env: ShiftEnv, isResume: boolean): 
       if (env.notify === false || !callEnabled(call)) return { state: "skipped" };
       createHandoffLogger(log, meta.shiftId).send({ from: "reporter", to: "caller", artifact: "spoken briefing of the shift report" }, { once: true });
       try {
+        const briefing = shiftBriefing({ meta, cycles: loadCycles(env.stateDir, meta.shiftId), history: loadHistory(historyPath) }, shiftImpact());
         const result = await placeCallOnce({
           statePath: join(paths.dir, "call.json"),
           config: call,
-          twiml: () =>
-            toTwiml(shiftBriefing({ meta, cycles: loadCycles(env.stateDir, meta.shiftId), history: loadHistory(historyPath) }, shiftImpact()), call.voice ?? DEFAULT_VOICE),
+          twiml: () => toTwiml(briefing, call.voice ?? DEFAULT_VOICE),
+          remotePayload: () => ({ briefing, contextJson: runContext(env.stateDir, env.logDir, meta.shiftId) }),
           log,
           runId: meta.shiftId,
           now,

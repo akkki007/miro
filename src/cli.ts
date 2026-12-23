@@ -5,7 +5,7 @@
 //   node src/cli.ts resume [<run-id>] [--force]
 //   node src/cli.ts status [<run-id>]
 //   node src/cli.ts report [<run-id>]
-//   node src/cli.ts call   [<run-id>] [--again]
+//   node src/cli.ts call   [<run-id>] [--to <phone>] [--again]
 //   node src/cli.ts approve [<run-id>] [--by <name>] [--reject --reason <why>]
 // Shared options: --state-dir <dir> (default .nightshift), --log-dir <dir> (default runs), --reports-dir <dir> (default reports)
 import { existsSync, readdirSync } from "node:fs";
@@ -47,9 +47,9 @@ const USAGE = `Night Shift: finds, fixes, verifies and gate-checks flaky tests o
   nightshift approve [<run-id>] [--by <name>] [--reject --reason <why>]
                     Answer a hunt's human approval gate so the run can finish. Approving marks the fixes
                     approved and comments on their PRs; it never merges anything. Decided once per run.
-  nightshift call   [<run-id>] [--again]
+  nightshift call   [<run-id>] [--to <phone>] [--again]
                     Phone the owner now with the run's spoken briefing (the Morning Call). Once per run;
-                    --again calls a run that was already called.
+                    --again calls a run that was already called; --to overrides NIGHTSHIFT_CALL_TO.
   nightshift doctor [--online]
 
 Shared options: --state-dir <dir> (default .nightshift), --log-dir <dir> (default runs), --reports-dir <dir> (default reports)
@@ -158,6 +158,7 @@ async function main(argv: string[]): Promise<number> {
       force: { type: "boolean", default: false },
       online: { type: "boolean", default: false },
       again: { type: "boolean", default: false },
+      to: { type: "string" },
       "no-call": { type: "boolean", default: false },
       reject: { type: "boolean", default: false },
       by: { type: "string" },
@@ -357,7 +358,8 @@ async function main(argv: string[]): Promise<number> {
     }
     case "call": {
       const runId = pickRun();
-      const result = await callNow(runId, { stateDir, logDir: values["log-dir"], call, again: values.again });
+      const targetCall = values.to ? { ...call, to: values.to } : call;
+      const result = await callNow(runId, { stateDir, logDir: values["log-dir"], call: targetCall, again: values.again });
       if (result.briefing) console.log(`Briefing for ${runId}:\n  ${result.briefing}\n`);
       if (result.state === "placed") {
         console.log(`Calling now (Twilio call ${result.callSid ?? "placed"}). On a trial account, press any key when asked.`);
