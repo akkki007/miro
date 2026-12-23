@@ -140,6 +140,10 @@ Paste a public https git URL (cloned into `.nightshift/repos/`) or a local path,
 - `/report/` serves `reports/a1-check.html` itself, and `public/img/report.webp` is a picture of its front page. Take the picture again after re-rendering that report.
 - `node src/ui/hills.mjs` redraws the hills artwork (`public/img/hills.svg`).
 
+### Landing page
+
+`landing/` is the public page for miro, a static site with no build step: what miro does, a tour of the web app, the Morning Call, the real `overnight-2` shift with its reports, and the setup steps. miro itself always runs locally; pasting a repo on the landing page explains that and shows the steps. Deploy it on Vercel with **Root Directory** set to `landing` (details in [landing/README.md](landing/README.md)).
+
 ### CLI commands
 
 ```bash

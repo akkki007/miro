@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Shift report — overnight-2</title>
+<style>
+:root{--ink:#171717;--ink-2:#444446;--ink-3:#78787a;--line:#ebebeb;--surface:#f7f7f7;--g:56px}
+*{box-sizing:border-box}body{margin:0;background:#fff;color:var(--ink);font:14px/1.6 Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;-webkit-font-smoothing:antialiased}
+main{padding:56px 16px 96px}
+.card{margin:0 auto;max-width:760px;overflow:hidden;border-radius:20px;background:var(--surface);box-shadow:0 0 0 1px rgb(0 0 0/.055),0 1px 2px rgb(0 0 0/.03),0 6px 16px -8px rgb(0 0 0/.06)}
+.hero{position:relative;border-bottom:1px solid var(--line);padding-bottom:34px}
+.bg{position:absolute;inset:0 0 auto 0;height:340px;background:radial-gradient(58% 70px at 50% 262px,#fff 0,rgb(255 255 255/.85) 45%,rgb(255 255 255/0) 100%),radial-gradient(52% 36px at 50% 212px,rgb(236 232 255/.9) 0,rgb(236 232 255/0) 100%),radial-gradient(48% 64px at 50% 128px,rgb(48 116 255/.85) 0,rgb(48 116 255/0) 100%),linear-gradient(180deg,#060e21 0,#060e21 47px,#0a1d47 52px,#082866 69px,#08368c 86px,#0b43b3 103px,#0c50da 120px,#2665e6 138px,#497dea 155px,#6a93eb 172px,#92b0ee 189px,#bdcff7 207px,#e6ecf8 224px,#fbfbf9 241px,#f9f9f9 258px,#f7f7f7 300px)}
+.guides{position:absolute;inset:0 0 auto 0;height:250px;background:linear-gradient(rgb(255 255 255/.075),rgb(255 255 255/.075)) 0 47.5px/100% 1px no-repeat,linear-gradient(rgb(255 255 255/.07),rgb(255 255 255/.07)) 35px 0/1px 100% no-repeat,linear-gradient(rgb(255 255 255/.07),rgb(255 255 255/.07)) calc(100% - 35px) 0/1px 100% no-repeat;-webkit-mask-image:linear-gradient(180deg,#000 0,#000 140px,transparent 235px);mask-image:linear-gradient(180deg,#000 0,#000 140px,transparent 235px)}
+.top{position:relative;height:48px;display:flex;align-items:center;justify-content:space-between;padding:0 35px 0 var(--g);color:#fff}
+.brand{font-family:Figtree,Inter,sans-serif;font-size:19.5px;font-weight:600;letter-spacing:-.02em;margin-top:2px}
+.top small{font-size:11px;color:rgb(255 255 255/.7)}
+.hb{position:relative;padding:0 var(--g)}
+h1{margin:44px 0 0;font-size:28px;line-height:31.3px;font-weight:400;letter-spacing:-.041em;color:#fff}
+h1 em{display:block;font-style:normal;color:#b9dbff}
+.lede{margin:86px 0 0;font-size:15px;line-height:22.7px}
+.sub{margin:12px 0 0;font-size:14px;color:var(--ink-2)}
+section{padding:40px var(--g) 4px}
+h2{margin:0;font-size:20px;line-height:26px;font-weight:400;letter-spacing:-.014em;color:#1c1c1e}
+.eyebrow{margin:0 0 6px;font-size:10.5px;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-3);font-weight:500}
+.panel{background:#fff;border-radius:14px;padding:18px 22px;margin-top:18px;box-shadow:0 0 0 1px rgb(0 0 0/.025),0 1px 3px rgb(0 0 0/.05),0 4px 12px -2px rgb(0 0 0/.05)}
+.stats{display:grid;grid-template-columns:1fr 1px 1fr;margin-top:18px;border-radius:14px;background:#fff;box-shadow:0 0 0 1px rgb(0 0 0/.025),0 1px 3px rgb(0 0 0/.05),0 4px 12px -2px rgb(0 0 0/.05)}
+.stats>div{padding:18px 22px}.stats hr{border:0;background:#ececec;margin:20px 0}
+.n{font-size:28px;line-height:36px;font-weight:450;letter-spacing:-.011em;color:#1c1c1e}.l{font-size:14px;color:#3b3a3f;letter-spacing:-.01em}.l2{font-size:10.5px;color:#727274;margin-top:4px}
+.safe{display:flex;gap:10px;align-items:flex-start;margin-top:18px;padding:14px 18px;border-radius:12px;background:#e9f6f0;color:#146c43;font-size:12.5px}
+.safe b{font-weight:600}
+table{width:100%;border-collapse:collapse;font-size:12px;margin-top:4px}
+th{text-align:left;font-weight:500;color:#727274;font-size:10.5px;letter-spacing:.04em;text-transform:uppercase;padding:0 12px 6px 0}
+td{padding:9px 12px 9px 0;border-top:1px solid #f0f0f0;vertical-align:top;overflow-wrap:anywhere}
+.tag{display:inline-block;white-space:nowrap;font-size:10.5px;font-weight:500;padding:2px 8px;border-radius:99px;background:#eef1f6;color:#3b3a3f}
+.tag.fixed{background:#e3f5ec;color:#146c43}.tag.bad{background:#fdeceb;color:#b3261e}.tag.warn{background:#fff4d6;color:#8a5a00}
+.cmd{display:flex;gap:10px;align-items:center;margin-top:8px}
+code{font:11.5px ui-monospace,SFMono-Regular,Menlo,monospace;background:#0b1020;color:#dbe4ff;padding:7px 11px;border-radius:8px;flex:1;overflow-x:auto;white-space:nowrap}
+button{height:30px;padding:0 12px;border:0;border-radius:6px;background:#fff;font:500 11.5px Inter,sans-serif;color:#1d1d1f;cursor:pointer;box-shadow:0 0 0 1px rgb(0 0 0/.075),0 1px 2px rgb(0 0 0/.04)}
+button:hover{box-shadow:0 0 0 1px rgb(0 0 0/.14),0 2px 4px rgb(0 0 0/.07)}
+.fail h3{margin:0;font-size:13px;font-weight:500;overflow-wrap:anywhere}.fail p{margin:6px 0 0;font-size:12px;color:var(--ink-2)}
+.fail+.fail{margin-top:14px;padding-top:14px;border-top:1px solid #f0f0f0}
+.empty{font-size:13px;color:var(--ink-3)}
+.stats.three{grid-template-columns:1fr 1px 1fr 1px 1fr}
+.relay{margin-top:16px}.relay .k{font-size:10.5px;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-3);font-weight:500}.relay a{font-size:11px;color:var(--ink-3)}
+.wrong{margin:0;padding:0;list-style:none}.wrong li{display:flex;gap:10px;align-items:baseline;font-size:12.5px;line-height:18px}.wrong li+li{margin-top:8px}
+.note{margin:10px 0 0;font-size:11px;line-height:16px;color:var(--ink-3)}
+.lane+.lane{margin-top:12px;padding-top:12px;border-top:1px solid #f0f0f0}.lane .l{font-size:12.5px;overflow-wrap:anywhere}
+.flow{display:flex;flex-wrap:wrap;align-items:center;gap:4px;margin-top:6px}.flow i{font-style:normal;font-size:11px;color:var(--ink-3)}
+footer{margin-top:40px;border-top:1px solid #e9e9e9;background:#fff;padding:26px var(--g);font-size:11px;color:#86868a;line-height:16px}
+@media(max-width:640px){:root{--g:22px}main{padding:24px 12px 48px}h1{font-size:24px;line-height:28px}.lede{margin-top:70px}.stats,.stats.three{grid-template-columns:1fr}.stats hr{display:none}}
+@media print{.cmd button{display:none}main{padding:0}.card{box-shadow:none}}
+
+.flow{display:flex;flex-wrap:wrap;gap:4px}a{color:#1d4ed8}</style></head>
+<body><main><article class="card">
+<div class="hero"><div class="bg"></div><div class="guides"></div>
+<div class="top"><span class="brand">miro</span><small>overnight-2</small></div>
+<div class="hb"><h1>Good morning.<em>Here is the whole overnight shift.</em></h1>
+<p class="lede">10 of 10 cycles ran over <b>6h 57m</b> on <b>demo-repo</b>, one every 45 min.</p>
+<p class="sub">Nothing was merged. Every fix waits for your review.</p></div></div>
+
+<section><p class="eyebrow">The headline</p><h2>6 verified fixes, 0 regressions caught</h2>
+<div class="stats"><div><div class="n">1</div><div class="l">tests left unresolved or rejected</div></div><hr>
+<div><div class="n">0</div><div class="l">crash resumes survived</div><div class="l2">0 failed cycles</div></div></div></section>
+
+<section><p class="eyebrow">What went wrong</p><h2>Regressed since last fix (0)</h2>
+<div class="panel"><div class="empty">No verified fix stopped holding during this shift.</div></div>
+<div class="panel"><div class="empty">Every cycle that ran finished.</div></div></section>
+
+<section><p class="eyebrow">Every tracked test</p><h2>Test status</h2>
+<div class="panel"><div class="flow"><span class="tag warn" title="test/flaky/jobs.test.ts::background job completes · since 2026-12-22T08:51:48.309Z">flaky · background job completes</span><span class="tag fixed" title="test/flaky/cart.test.ts::cart holds a single book · since 2026-12-22T08:51:48.309Z">fixed · cart holds a single book</span><span class="tag fixed" title="test/flaky/cart.test.ts::cart holds a single pen · since 2026-12-22T08:51:48.309Z">fixed · cart holds a single pen</span><span class="tag fixed" title="test/flaky/pricing-random.test.ts::discounted order total is always positive · since 2026-12-22T08:51:48.309Z">fixed · discounted order total is always positive</span><span class="tag fixed" title="test/flaky/settings.test.ts::default theme is light · since 2026-12-22T08:51:48.309Z">fixed · default theme is light</span><span class="tag fixed" title="test/flaky/status.test.ts::status service becomes ready after connecting · since 2026-12-22T08:51:48.309Z">fixed · status service becomes ready after connecting</span><span class="tag fixed" title="test/flaky/users.test.ts::saved user can be read back · since 2026-12-22T08:51:48.309Z">fixed · saved user can be read back</span></div></div></section>
+
+<section><p class="eyebrow">Hour by hour</p><h2>Cycles</h2>
+<div class="panel"><table><thead><tr><th>#</th><th>Time UTC</th><th>Status</th><th>Flaky</th><th>Fixed</th><th>Skipped</th><th>Re-checked</th><th>Regressions</th><th></th></tr></thead><tbody><tr><td>1</td><td>08:32</td><td><span class="tag fixed">done</span></td><td>7</td><td>6</td><td>0</td><td>0</td><td>0</td><td><a href="overnight-2-c1.html">report</a></td></tr><tr><td>2</td><td>09:17</td><td><span class="tag fixed">done</span></td><td>7</td><td>0</td><td>7</td><td>5</td><td>0</td><td><a href="overnight-2-c2.html">report</a></td></tr><tr><td>3</td><td>10:02</td><td><span class="tag fixed">done</span></td><td>7</td><td>0</td><td>7</td><td>5</td><td>0</td><td><a href="overnight-2-c3.html">report</a></td></tr><tr><td>4</td><td>10:47</td><td><span class="tag fixed">done</span></td><td>7</td><td>0</td><td>7</td><td>5</td><td>0</td><td><a href="overnight-2-c4.html">report</a></td></tr><tr><td>5</td><td>11:32</td><td><span class="tag fixed">done</span></td><td>7</td><td>0</td><td>7</td><td>5</td><td>0</td><td><a href="overnight-2-c5.html">report</a></td></tr><tr><td>6</td><td>12:17</td><td><span class="tag fixed">done</span></td><td>7</td><td>0</td><td>7</td><td>5</td><td>0</td><td><a href="overnight-2-c6.html">report</a></td></tr><tr><td>7</td><td>13:02</td><td><span class="tag fixed">done</span></td><td>7</td><td>0</td><td>7</td><td>5</td><td>0</td><td><a href="overnight-2-c7.html">report</a></td></tr><tr><td>8</td><td>13:47</td><td><span class="tag fixed">done</span></td><td>7</td><td>0</td><td>7</td><td>5</td><td>0</td><td><a href="overnight-2-c8.html">report</a></td></tr><tr><td>9</td><td>14:32</td><td><span class="tag fixed">done</span></td><td>7</td><td>0</td><td>7</td><td>5</td><td>0</td><td><a href="overnight-2-c9.html">report</a></td></tr><tr><td>10</td><td>15:24</td><td><span class="tag fixed">done</span></td><td>7</td><td>0</td><td>7</td><td>5</td><td>0</td><td><a href="overnight-2-c10.html">report</a></td></tr></tbody></table></div></section>
+
+<footer>Miro · Night Shift. Shift log: <code style="display:inline;padding:2px 6px">runs/overnight-2.jsonl</code></footer>
+</article></main></body></html>

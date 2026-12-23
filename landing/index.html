@@ -1,0 +1,505 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#f4f6fb" />
+    <title>miro: flaky tests, fixed while you sleep</title>
+    <meta name="description" content="miro is a team of AI agents that works the night shift on your test suite. It finds flaky tests, fixes them, proves every fix, writes a Morning Report and calls you in the morning. It runs on your own computer." />
+    <meta property="og:title" content="miro: flaky tests, fixed while you sleep" />
+    <meta property="og:description" content="AI agents find and fix flaky tests overnight, prove every fix, and call you in the morning. Nothing merges without you." />
+    <meta property="og:image" content="/img/shots/report-shift.webp" />
+    <link rel="icon" type="image/png" href="/img/favicon.png" />
+    <link rel="preload" href="/fonts/inter.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="/fonts/newsreader-italic.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="stylesheet" href="/css/app.css" />
+    <link rel="stylesheet" href="/css/landing.css" />
+    <script>document.documentElement.classList.add(window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches ? "no-motion" : "js");</script>
+    <script src="/vendor/gsap.min.js" defer></script>
+    <script src="/vendor/ScrollTrigger.min.js" defer></script>
+    <script src="/vendor/lenis.min.js" defer></script>
+    <script src="/js/landing.js" type="module"></script>
+  </head>
+  <body>
+    <!-- One small icon set, drawn on a 16px grid with a 1.5px stroke (the same set as the web app). -->
+    <svg width="0" height="0" style="position: absolute" aria-hidden="true">
+      <symbol id="i-moon" viewBox="0 0 16 16"><path d="M13.2 10.1A5.6 5.6 0 0 1 5.9 2.8a5.6 5.6 0 1 0 7.3 7.3Z" /></symbol>
+      <symbol id="i-arrow" viewBox="0 0 16 16"><path d="M5 11 11 5M6 5h5v5" /></symbol>
+      <symbol id="i-right" viewBox="0 0 16 16"><path d="M2.5 8h11M9 3.5 13.5 8 9 12.5" /></symbol>
+      <symbol id="i-check" viewBox="0 0 16 16"><path d="m3.5 8.5 3 3 6-7" /></symbol>
+      <symbol id="i-play" viewBox="0 0 16 16"><path d="M5 3.5v9l7-4.5-7-4.5Z" /></symbol>
+      <symbol id="i-layers" viewBox="0 0 16 16"><path d="m8 2 6 3.2L8 8.4 2 5.2 8 2ZM2 8l6 3.2L14 8M2 10.8 8 14l6-3.2" /></symbol>
+      <symbol id="i-pulse" viewBox="0 0 16 16"><path d="M1.5 8h3l1.6-4 3.4 8 1.6-4h3.4" /></symbol>
+      <symbol id="i-users" viewBox="0 0 16 16"><circle cx="6" cy="5.5" r="2.5" /><path d="M1.8 13.5a4.2 4.2 0 0 1 8.4 0M10.5 3.2a2.4 2.4 0 0 1 0 4.6M12 9.6a4 4 0 0 1 2.3 3.9" /></symbol>
+      <symbol id="i-shield" viewBox="0 0 16 16"><path d="M8 1.8 13 3.6v4c0 3.2-2.1 5.6-5 6.6-2.9-1-5-3.4-5-6.6v-4l5-1.8Z" /><path d="m5.8 8 1.6 1.6 3-3.2" /></symbol>
+      <symbol id="i-doc" viewBox="0 0 16 16"><path d="M4 1.8h5.2L12.5 5v9.2H4V1.8Z" /><path d="M9 1.8v3.4h3.4M6 8.5h4.5M6 11h4.5" /></symbol>
+      <symbol id="i-grid" viewBox="0 0 16 16"><rect x="2" y="2" width="5" height="5" rx="1" /><rect x="9" y="2" width="5" height="5" rx="1" /><rect x="2" y="9" width="5" height="5" rx="1" /><rect x="9" y="9" width="5" height="5" rx="1" /></symbol>
+      <symbol id="i-term" viewBox="0 0 16 16"><rect x="1.8" y="2.5" width="12.4" height="11" rx="2" /><path d="m4.5 6.5 2 1.8-2 1.8M8 10.5h3.5" /></symbol>
+      <symbol id="i-help" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.2" /><path d="M6.2 6.3a1.9 1.9 0 0 1 3.7.6c0 1.3-1.9 1.6-1.9 2.8M8 11.6v.1" /></symbol>
+      <symbol id="i-sun" viewBox="0 0 16 16"><circle cx="8" cy="8" r="3" /><path d="M8 1.5v1.6M8 12.9v1.6M1.5 8h1.6M12.9 8h1.6M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M3.4 12.6l1.1-1.1M11.5 4.5l1.1-1.1" /></symbol>
+      <symbol id="i-run" viewBox="0 0 16 16"><path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h6" /><circle cx="12" cy="11.5" r="1.6" /></symbol>
+      <symbol id="i-git" viewBox="0 0 16 16"><circle cx="4.5" cy="3.5" r="1.6" /><circle cx="4.5" cy="12.5" r="1.6" /><circle cx="11.5" cy="6" r="1.6" /><path d="M4.5 5.1v5.8M11.5 7.6c0 2.4-3.5 2.6-7 3.4" /></symbol>
+      <symbol id="i-search" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.4" /><path d="m10.3 10.3 3.6 3.6" /></symbol>
+      <symbol id="i-wrench" viewBox="0 0 16 16"><path d="M10.4 2.2a3.4 3.4 0 0 0-4.3 4.3L2 10.6V14h3.4l4.1-4.1a3.4 3.4 0 0 0 4.3-4.3l-2 2-2.2-.4-.4-2.2 2-2Z" /></symbol>
+      <symbol id="i-repeat" viewBox="0 0 16 16"><path d="M2.5 7V6a2.5 2.5 0 0 1 2.5-2.5h8.5M11 1.2l2.5 2.3L11 5.8M13.5 9v1A2.5 2.5 0 0 1 11 12.5H2.5M5 14.8l-2.5-2.3L5 10.2" /></symbol>
+      <symbol id="i-cloud" viewBox="0 0 16 16"><path d="M4.6 12.8a3.1 3.1 0 0 1-.4-6.2 4.1 4.1 0 0 1 7.9.9 2.7 2.7 0 0 1-.3 5.3H4.6Z" /></symbol>
+      <symbol id="i-phone" viewBox="0 0 16 16"><path d="M5.6 2.2 3.4 2.5c-.6.1-1 .6-.9 1.2.6 5.1 4.7 9.2 9.8 9.8.6.1 1.1-.3 1.2-.9l.3-2.2-2.9-1.3-1.3 1.4a8 8 0 0 1-3.4-3.4l1.4-1.3-1.3-2.9-.7-.7Z" /></symbol>
+      <symbol id="i-laptop" viewBox="0 0 16 16"><rect x="3" y="3" width="10" height="7.2" rx="1.2" /><path d="M1.5 12.8h13" /></symbol>
+      <symbol id="i-x" viewBox="0 0 16 16"><path d="m4 4 8 8M12 4l-8 8" /></symbol>
+      <symbol id="i-copy" viewBox="0 0 16 16"><rect x="5.2" y="5.2" width="8.3" height="8.3" rx="1.6" /><path d="M10.8 5.2V3.9c0-.8-.6-1.4-1.4-1.4H3.9c-.8 0-1.4.6-1.4 1.4v5.5c0 .8.6 1.4 1.4 1.4h1.3" /></symbol>
+      <symbol id="i-volume" viewBox="0 0 16 16"><path d="M2.5 6.2h2.4L8.3 3.3v9.4L4.9 9.8H2.5V6.2Z" /><path d="M10.6 5.6a3.4 3.4 0 0 1 0 4.8M12.4 3.8a6 6 0 0 1 0 8.4" /></symbol>
+    </svg>
+
+    <header class="nav" data-top>
+      <div class="nav-in">
+        <a class="brand" href="#top" aria-label="miro home"><img src="/img/logo.png" alt="" width="28" height="28" />miro</a>
+        <nav class="links" aria-label="Sections">
+          <a href="#how">How it works</a>
+          <a href="#app">Web app</a>
+          <a href="#call">Morning Call</a>
+          <a href="#shift">Proof</a>
+          <a href="#setup">Set up</a>
+          <a href="#faq">FAQ</a>
+        </nav>
+        <div class="acts">
+          <a class="gh" href="https://github.com/akkki007/miro">GitHub</a>
+          <a class="btn" href="#setup">Run it locally</a>
+        </div>
+      </div>
+    </header>
+
+    <main id="top">
+      <!-- Hero -->
+      <section class="hero" aria-labelledby="hero-title">
+        <div class="wrap hero-head">
+          <h1 id="hero-title" data-split>Flaky tests, fixed <em>while you sleep.</em></h1>
+          <p class="hero-sub">AI agents run your tests all night, fix the flaky ones, prove every fix, and call you in the morning. Nothing merges without you.</p>
+          <div class="ctas hero-ctas">
+            <a class="btn lg" href="#app">Take a look at the web app<svg class="ic"><use href="#i-right" /></svg></a>
+            <a class="btn lg ghost" href="#setup">Set it up in 10 minutes</a>
+          </div>
+          <form class="add" id="add-form" autocomplete="off">
+            <svg class="add-icon" viewBox="0 0 20 20" aria-hidden="true"><circle cx="6" cy="4.5" r="2" /><circle cx="6" cy="15.5" r="2" /><circle cx="14" cy="6.5" r="2" /><path d="M6 6.5v7M14 8.5C14 12 10 12 6 13.5" /></svg>
+            <input class="field" id="source" name="source" type="text" spellcheck="false" placeholder="https://github.com/you/repo" aria-label="Repository URL" />
+            <button class="btn-3d" id="add-btn" type="submit"><span>Add repository</span>
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 8h11M9 3.5 13.5 8 9 12.5" /></svg>
+            </button>
+          </form>
+          <p class="hint">Paste a GitHub link to see what happens next.</p>
+          <div class="fw"><span>Works with</span><ul aria-label="Supported test frameworks"><li>Vitest</li><li>Jest</li><li>pytest</li><li>Go test</li><li>JUnit 5</li></ul></div>
+        </div>
+
+        <div class="hero-stage">
+          <img class="hills" src="/img/hills.svg" alt="" aria-hidden="true" />
+          <div class="stage-in">
+            <article class="float f-left card" aria-label="Flaky tests found in example run a1-check">
+              <header><b>Flaky tests found</b><span data-flaky-sum>7 of 30</span></header>
+              <ul class="fl" data-flaky-list></ul>
+            </article>
+
+            <figure class="scene" data-scene>
+              <div class="scene-top" aria-hidden="true"><i></i><i></i><i></i><span>example · demo-repo · run a1-check</span></div>
+              <svg
+                data-tower
+                role="img"
+                aria-label="Our demo repo drawn as an office tower at night. Each of its 30 windows is one test. Seven windows flicker red, the flaky tests, until the night shift climbs floor by floor and fixes six of them. One keeps flickering: it needs a person."
+              ></svg>
+              <div class="tip" data-tip hidden><code data-file></code><b data-name></b><span data-how></span></div>
+              <figcaption>
+                <span data-tally>Our demo repo as a building: one window per test, 30 in all. Hover a window.</span>
+                <button type="button" class="replay" data-tower-replay><svg class="ic"><use href="#i-play" /></svg>Replay</button>
+              </figcaption>
+            </figure>
+
+            <article class="float f-right card" aria-label="Outcome of example run a1-check">
+              <header><b>By morning</b><span>run a1-check</span></header>
+              <div class="donut" data-donut style="--k: 0.857">
+                <svg viewBox="0 0 120 120" aria-hidden="true"><circle class="trk" cx="60" cy="60" r="48" /><circle class="val" cx="60" cy="60" r="48" pathLength="100" /></svg>
+                <p><b data-fixed-n>6</b><span>of <i data-flaky-n>7</i> fixed</span></p>
+              </div>
+              <ul class="legend-s">
+                <li><i class="k-ok"></i>Fixed <b data-fixed-n2>6</b></li>
+                <li><i class="k-need"></i>Needs you <b data-needs-n>1</b></li>
+              </ul>
+            </article>
+
+            <article class="float f-bottom card" aria-label="The morning call">
+              <p class="mini-h"><svg class="ic"><use href="#i-phone" /></svg>Then it calls you</p>
+              <p class="mini-p">A short spoken briefing, made from the run's own files.</p>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <!-- The stack -->
+      <section class="stackband" aria-labelledby="stack-title">
+        <div class="wrap">
+          <h2 id="stack-title" class="stack-h">Built with tools <em>you can trust</em></h2>
+          <ul class="chips">
+            <li><svg class="ic"><use href="#i-wrench" /></svg>Tirion<span>coding agent</span></li>
+            <li><svg class="ic"><use href="#i-layers" /></svg>Omega<span>durable agents</span></li>
+            <li><svg class="ic"><use href="#i-shield" /></svg>SonarQube Cloud<span>quality gate</span></li>
+            <li><svg class="ic"><use href="#i-phone" /></svg>Twilio<span>the morning call</span></li>
+            <li><svg class="ic"><use href="#i-git" /></svg>Git<span>one branch per fix</span></li>
+          </ul>
+        </div>
+      </section>
+
+      <!-- Where it runs: the honest answer up front -->
+      <section class="where" aria-labelledby="where-title">
+        <div class="wrap where-in">
+          <div class="where-copy">
+            <p class="pill"><svg class="ic"><use href="#i-laptop" /></svg>Where it runs</p>
+            <h2 id="where-title">On your computer, <em>not on ours.</em></h2>
+            <p class="body">
+              miro needs your code, your own AI key and hours of test runs. So there is nothing to sign up for and nothing to deploy:
+              you clone it, start the web app, and it opens in your browser at <code>localhost:4174</code>.
+            </p>
+          </div>
+          <ol class="where-flow" data-where>
+            <li><span class="wf-ic"><svg class="ic"><use href="#i-git" /></svg></span><b>Clone</b><small>git clone, npm ci</small></li>
+            <li><span class="wf-ic"><svg class="ic"><use href="#i-term" /></svg></span><b>Start</b><small>npm run ui</small></li>
+            <li><span class="wf-ic"><svg class="ic"><use href="#i-laptop" /></svg></span><b>Add a repo</b><small>localhost:4174</small></li>
+            <li><span class="wf-ic"><svg class="ic"><use href="#i-moon" /></svg></span><b>Sleep</b><small>it works all night</small></li>
+            <li><span class="wf-ic"><svg class="ic"><use href="#i-phone" /></svg></span><b>Wake up</b><small>a call and a report</small></li>
+          </ol>
+        </div>
+      </section>
+
+      <!-- How it works: the relay, one agent at a time -->
+      <section class="relay" id="how" aria-labelledby="how-title">
+        <div class="wrap">
+          <div class="head split">
+            <div>
+              <p class="pill"><svg class="ic"><use href="#i-users" /></svg>How it works</p>
+              <h2 id="how-title">Seven agents, <em>one relay.</em></h2>
+            </div>
+            <p>Each agent does one job and hands the work on. Every hand-off is saved, so a crash never loses a step. Click an agent to see what it did in our real run.</p>
+          </div>
+          <div class="relay-in" data-relay>
+            <ol class="relay-list" role="tablist" aria-label="The agents"></ol>
+            <article class="relay-card card" aria-live="polite">
+              <div class="rc-top"><span class="badge" data-rc-icon></span><div><h3 data-rc-name></h3><p class="rc-tag" data-rc-tag></p></div><span class="rc-n" data-rc-n></span></div>
+              <p class="rc-body" data-rc-body></p>
+              <pre class="rc-log" data-rc-log></pre>
+              <div class="rc-bar" aria-hidden="true"><i data-rc-bar></i></div>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <!-- The web app tour -->
+      <section class="tour" id="app" aria-labelledby="app-title">
+        <div class="wrap">
+          <div class="head center">
+            <p class="pill"><svg class="ic"><use href="#i-laptop" /></svg>The web app</p>
+            <h2 id="app-title">Everything happens <em>in one page.</em></h2>
+            <p>This is the miro web app, running on a laptop. These are real screenshots: add a repo, choose the run, watch the steps, read the report.</p>
+          </div>
+          <div class="tour-in" data-tour>
+            <div class="tour-tabs" role="tablist" aria-label="Web app screens"></div>
+            <figure class="browser">
+              <div class="browser-top" aria-hidden="true">
+                <span class="dots3"><i></i><i></i><i></i></span>
+                <span class="url"><svg class="ic"><use href="#i-laptop" /></svg><span data-tour-url>127.0.0.1:4174</span></span>
+              </div>
+              <div class="browser-view" data-tour-view></div>
+              <figcaption data-tour-cap></figcaption>
+            </figure>
+          </div>
+        </div>
+      </section>
+
+      <!-- The Morning Call -->
+      <section class="call" id="call" aria-labelledby="call-title">
+        <div class="wrap call-in">
+          <div class="call-copy">
+            <p class="pill"><svg class="ic"><use href="#i-phone" /></svg>The Morning Call</p>
+            <h2 id="call-title">Your phone rings. <em>The night is explained.</em></h2>
+            <p class="body">
+              When the report is written, miro phones you and reads a short briefing. Bad news first. Then you can use the keypad,
+              or just talk to it.
+            </p>
+            <ul class="keys-legend">
+              <li><kbd>1</kbd><span><b>Hear it again</b>The briefing, once more.</span></li>
+              <li><kbd>2</kbd><span><b>Text me the report</b>The report link, by SMS.</span></li>
+              <li><kbd>3</kbd><span><b>Ask a question</b>Answered only from the run's own files.</span></li>
+              <li><kbd>9</kbd><span><b>Approve the fixes</b>With your PIN. Still nothing is merged.</span></li>
+            </ul>
+            <div class="call-facts">
+              <p><svg class="ic"><use href="#i-check" /></svg>No AI writes the briefing. Every number comes from the run's files.</p>
+              <p><svg class="ic"><use href="#i-check" /></svg>It is an Omega step: it records the call before dialling, so a crash and resume never ring twice.</p>
+              <p><svg class="ic"><use href="#i-check" /></svg>A failed call never fails the run. Your number and keys never reach a log.</p>
+            </div>
+          </div>
+          <div class="phone-wrap">
+            <div class="phone" data-phone data-state="idle">
+              <div class="ph-notch" aria-hidden="true"></div>
+              <div class="ph-screen">
+                <div class="ph-head">
+                  <span class="ph-avatar"><img src="/img/logo.png" alt="" width="44" height="44" /></span>
+                  <b>miro</b>
+                  <span class="ph-status" data-ph-status>Night Shift report</span>
+                </div>
+                <div class="ph-wave" aria-hidden="true" data-ph-wave></div>
+                <ol class="ph-lines" data-ph-lines aria-live="polite"></ol>
+                <div class="ph-pad" data-ph-pad>
+                  <button type="button" data-key="1"><b>1</b><small>again</small></button>
+                  <button type="button" data-key="2"><b>2</b><small>text me</small></button>
+                  <button type="button" data-key="3"><b>3</b><small>ask</small></button>
+                  <button type="button" data-key="9"><b>9</b><small>approve</small></button>
+                </div>
+                <div class="ph-actions">
+                  <button type="button" class="ph-accept" data-ph-play><svg class="ic"><use href="#i-phone" /></svg><span>Play the call</span></button>
+                  <button type="button" class="ph-sound" data-ph-sound aria-pressed="false" title="Read it out loud in this browser"><svg class="ic"><use href="#i-volume" /></svg><span>Sound off</span></button>
+                </div>
+              </div>
+            </div>
+            <p class="phone-note">The words of the real briefing for shift <code>overnight-2</code>, as <code>voiceBriefing.ts</code> builds them from the run's files.</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- The real overnight shift -->
+      <section class="shift" id="shift" aria-labelledby="shift-title">
+        <div class="wrap">
+          <div class="head split">
+            <div>
+              <p class="pill"><svg class="ic"><use href="#i-moon" /></svg>Proof: a real shift</p>
+              <h2 id="shift-title">Seven hours, <em>nobody watching.</em></h2>
+            </div>
+            <p>We started a shift on our demo project and left it alone. Every 45 minutes it hunted for new flaky tests and re-checked every earlier fix. These numbers come straight from its log.</p>
+          </div>
+          <dl class="shift-kpis" data-kpis>
+            <div><dt>Cycles finished</dt><dd><span data-count="10">10</span><small>/10</small></dd></div>
+            <div><dt>Ran without a person</dt><dd>6h <span data-count="57">57</span>m</dd></div>
+            <div><dt>Tests fixed and proven</dt><dd><span data-count="6">6</span></dd></div>
+            <div><dt>Fix re-checks</dt><dd><span data-count="45">45</span></dd></div>
+            <div><dt>Fixes that broke again</dt><dd><span data-count="0">0</span></dd></div>
+          </dl>
+          <div class="cycles card" data-cycles>
+            <div class="cy-head">
+              <b>shift overnight-2 · demo-repo</b>
+              <span class="cy-legend"><i class="lg-fix"></i>fixed <i class="lg-chk"></i>re-checked, still holding <i class="lg-open"></i>still flaky</span>
+            </div>
+            <div class="cy-track" role="list" data-cy-track></div>
+            <p class="cy-detail" data-cy-detail aria-live="polite">Point at a cycle to see what it did.</p>
+          </div>
+          <div class="shift-foot">
+            <article class="card pad plug">
+              <p class="mini-h"><svg class="ic"><use href="#i-repeat" /></svg>We also pulled the plug</p>
+              <p>In run <code>plug-1</code> we force-killed miro after 5 of 12 batches. <code>nightshift resume</code> carried on at batch 6. Every finished batch was saved once, and none was run again.</p>
+            </article>
+            <div class="shift-links">
+              <a class="btn lg" href="/reports/overnight-2.html" target="_blank" rel="noopener">Open the shift report<svg class="ic"><use href="#i-arrow" /></svg></a>
+              <a class="btn lg ghost" href="https://github.com/akkki007/miro/blob/main/runs/overnight-2.jsonl" target="_blank" rel="noopener">Read the raw log<svg class="ic"><use href="#i-arrow" /></svg></a>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Proof chart, dot by dot -->
+      <section class="proof" id="proof" aria-labelledby="proof-title">
+        <div class="wrap">
+          <div class="head center">
+            <p class="pill"><svg class="ic"><use href="#i-check" /></svg>Every fix is proven</p>
+            <h2 id="proof-title">Before and after, <em>run by run.</em></h2>
+            <p>From our first real run, <code>a1-check</code>. Each dot is one run of a test. Red means it failed. After the fix, every run passed.</p>
+          </div>
+          <div class="card pad">
+            <div class="chart" data-proof></div>
+            <p class="key" aria-hidden="true">
+              <span><i class="d f"></i>Failed</span><span><i class="d p"></i>Passed, before the fix</span><span><i class="d g"></i>Passed, after the fix</span>
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <!-- How the report is made -->
+      <section class="made" id="report" aria-labelledby="made-title">
+        <div class="wrap">
+          <div class="head split">
+            <div>
+              <p class="pill"><svg class="ic"><use href="#i-doc" /></svg>The Morning Report</p>
+              <h2 id="made-title">Written by code, <em>not by guesswork.</em></h2>
+            </div>
+            <p>Nobody types the report. When a run ends, the Reporter reads the run's log and saved files and fills in our report design. The call reads from the same files, so the two always agree.</p>
+          </div>
+          <div class="made-in" data-made>
+            <ol class="made-steps">
+              <li data-ms="0"><span>1</span><div><b>Every step is logged</b><p>Each agent writes one line per event to <code>runs/&lt;run&gt;.jsonl</code>, and saves its results next to it.</p></div></li>
+              <li data-ms="1"><span>2</span><div><b>The Reporter reads it back</b><p><code>morningReport.ts</code> and <code>shiftReport.ts</code> count fixes, failures, crashes and re-checks from those files.</p></div></li>
+              <li data-ms="2"><span>3</span><div><b>Our design is filled in</b><p><code>morningReportHtml.ts</code> renders it with <code>reportTheme.ts</code>: what went wrong first, then each fix with its proof.</p></div></li>
+              <li data-ms="3"><span>4</span><div><b>One file you can open anywhere</b><p>A single HTML page plus a Markdown copy, linked from the web app, the alert and the call.</p></div></li>
+            </ol>
+            <div class="made-art">
+              <div class="code made-log">
+                <div class="code-top"><span class="dots3" aria-hidden="true"><i></i><i></i><i></i></span><span>runs/overnight-2.jsonl</span></div>
+                <pre data-made-log></pre>
+              </div>
+              <a class="paper made-paper" href="/reports/overnight-2.html" target="_blank" rel="noopener" aria-label="Open the shift report for overnight-2">
+                <img src="/img/shots/report-shift.webp" alt="The top of the overnight-2 shift report: 10 of 10 cycles ran over 6h 57m on demo-repo. 6 verified fixes, 0 regressions caught." width="1920" height="1200" loading="lazy" />
+              </a>
+            </div>
+          </div>
+          <div class="made-links">
+            <a href="/reports/overnight-2.html" target="_blank" rel="noopener">Shift report, overnight-2<svg class="ic"><use href="#i-arrow" /></svg></a>
+            <a href="/reports/overnight-2-c1.html" target="_blank" rel="noopener">Its first cycle, with every fix<svg class="ic"><use href="#i-arrow" /></svg></a>
+            <a href="/reports/a1-check.html" target="_blank" rel="noopener">Single run report, a1-check<svg class="ic"><use href="#i-arrow" /></svg></a>
+          </div>
+        </div>
+      </section>
+
+      <!-- Gatekeeper rules -->
+      <section class="rules" aria-labelledby="rules-title">
+        <div class="wrap rules-in">
+          <div>
+            <p class="pill"><svg class="ic"><use href="#i-shield" /></svg>The Gatekeeper</p>
+            <h2 id="rules-title">Cheat fixes <em>get sent back.</em></h2>
+            <p class="body">A fix that only hides the problem is rejected, and the Fixer has to try again. Three checks: shortcut rules, a second AI that must be at least 75% sure, and the SonarQube quality gate.</p>
+          </div>
+          <ul class="rule-cloud" aria-label="Fixes the Gatekeeper blocks">
+            <li>Skipping a test</li><li>Deleting an assertion</li><li>Adding retries</li><li>Longer timeouts</li><li>Extra sleep()</li>
+            <li>Looser checks</li><li>Editing package.json</li><li>Huge diffs</li><li>Touching other files</li><li>Missing the real cause</li>
+          </ul>
+        </div>
+      </section>
+
+      <!-- Setup -->
+      <section class="setup" id="setup" aria-labelledby="setup-title">
+        <div class="wrap">
+          <div class="head split">
+            <div>
+              <p class="pill"><svg class="ic"><use href="#i-term" /></svg>Set it up</p>
+              <h2 id="setup-title">Running in <em>about ten minutes.</em></h2>
+            </div>
+            <div class="setup-side">
+              <p>You need Node 22.18 or newer, git, and an OpenAI or OpenRouter key. Everything else is optional.</p>
+              <div class="os" role="radiogroup" aria-label="Your computer" data-os>
+                <button type="button" role="radio" aria-checked="true" data-os-pick="win">Windows</button>
+                <button type="button" role="radio" aria-checked="false" data-os-pick="nix">macOS / Linux</button>
+              </div>
+            </div>
+          </div>
+          <div class="setup-in" data-setup>
+            <ol class="setup-steps" role="tablist" aria-label="Setup steps"></ol>
+            <div class="code setup-term">
+              <div class="code-top"><span class="dots3" aria-hidden="true"><i></i><i></i><i></i></span><span data-term-title>Terminal</span><button type="button" data-term-copy>Copy</button></div>
+              <pre data-term></pre>
+              <p class="term-note" data-term-note></p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- FAQ -->
+      <section class="faq" id="faq" aria-labelledby="faq-title">
+        <div class="wrap">
+          <div class="head center">
+            <p class="pill"><svg class="ic"><use href="#i-help" /></svg>Questions</p>
+            <h2 id="faq-title">Common <em>questions.</em></h2>
+          </div>
+          <div class="qa">
+            <details open>
+              <summary>Do I need to deploy anything?</summary>
+              <p>No. miro is a tool you run on your own computer, like git. <code>npm run ui</code> starts the web app at <code>localhost:4174</code>, and it only listens on your own machine. This page is the only part that lives on the internet.</p>
+            </details>
+            <details>
+              <summary>Why can't I paste my repo on this page?</summary>
+              <p>Hunting flaky tests means downloading your code, running its tests hundreds of times and calling an AI with your own key, often for hours. That has to happen on your computer, where your code and keys already are.</p>
+            </details>
+            <details>
+              <summary>Does miro merge fixes on its own?</summary>
+              <p>No. Every fix waits on its own branch for a person. Approving (in the web app, on the phone or with <code>nightshift approve</code>) only records your decision and comments on each pull request. Merging stays with you.</p>
+            </details>
+            <details>
+              <summary>Do I need Tirion?</summary>
+              <p>No, but it helps. With the Tirion CLI installed, miro hands each fix to Tirion. Without it, the Fixer runs on the Omega model agent. Either way, every fix still goes through the Gatekeeper and the Verifier.</p>
+            </details>
+            <details>
+              <summary>How much does a night cost?</summary>
+              <p>Only the AI calls. Our first real run cost <span data-spend>$0.0066</span> for <span data-calls>22</span> calls. Set a limit with <code>--budget-usd</code>; it holds even after a crash.</p>
+            </details>
+            <details>
+              <summary>What if my computer crashes in the night?</summary>
+              <p>Every step is saved as it finishes. Run <code>nightshift resume</code> (or press Resume in the web app) and it carries on where it stopped. A shift also keeps the computer awake while it runs.</p>
+            </details>
+            <details>
+              <summary>Is the phone call required?</summary>
+              <p>No. It is off until you add Twilio details to <code>.env</code>. The Morning Report is always written either way.</p>
+            </details>
+          </div>
+        </div>
+      </section>
+
+      <!-- Close -->
+      <section class="close" aria-labelledby="close-title">
+        <div class="wrap close-in">
+          <p class="pill"><svg class="ic"><use href="#i-moon" /></svg>See you in the morning</p>
+          <h2 id="close-title">Start tonight. <em>Answer the call at breakfast.</em></h2>
+          <p>Each fix waits for you, with proof. Nothing is merged until you say so.</p>
+          <div class="ctas">
+            <a class="btn lg" href="#setup">Set it up<svg class="ic"><use href="#i-arrow" /></svg></a>
+            <a class="btn lg ghost" href="https://github.com/akkki007/miro">View on GitHub<svg class="ic"><use href="#i-arrow" /></svg></a>
+          </div>
+        </div>
+        <img class="hills" src="/img/hills.svg" alt="" aria-hidden="true" />
+      </section>
+    </main>
+
+    <!-- The pop-up for a pasted repo -->
+    <div class="modal" data-modal hidden>
+      <div class="modal-bg" data-modal-close></div>
+      <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+        <button type="button" class="modal-x" data-modal-close aria-label="Close"><svg class="ic"><use href="#i-x" /></svg></button>
+        <div class="modal-art" aria-hidden="true"><span class="m-moon"></span><span class="m-star s1"></span><span class="m-star s2"></span><span class="m-star s3"></span><svg class="ic"><use href="#i-laptop" /></svg></div>
+        <h2 id="modal-title">miro works <em>on your computer.</em></h2>
+        <p class="modal-p">Your repo is checked by the web app on your own machine, with your own AI key. There is nothing to run here. Set it up once, then paste this link there:</p>
+        <div class="modal-repo"><code data-modal-repo></code><button type="button" data-modal-copy><svg class="ic"><use href="#i-copy" /></svg><span>Copy</span></button></div>
+        <ol class="modal-steps">
+          <li><span>1</span><code>git clone https://github.com/akkki007/miro.git</code></li>
+          <li><span>2</span><code>cd miro &amp;&amp; npm ci</code>, then add your AI key to <code>.env</code></li>
+          <li><span>3</span><code>npm run ui</code> and open <code>localhost:4174</code></li>
+        </ol>
+        <div class="ctas">
+          <a class="btn lg" href="#setup" data-modal-close>Show me every step<svg class="ic"><use href="#i-right" /></svg></a>
+          <a class="btn lg ghost" href="https://github.com/akkki007/miro" target="_blank" rel="noopener">Open on GitHub</a>
+        </div>
+      </div>
+    </div>
+
+    <footer class="foot">
+      <div class="wrap foot-in">
+        <div class="foot-brand">
+          <a class="brand" href="#top"><img src="/img/logo.png" alt="" width="26" height="26" />miro</a>
+          <p>AI agents that fix flaky tests overnight, prove every fix and call you in the morning.</p>
+        </div>
+        <nav aria-label="Page">
+          <h3>Page</h3>
+          <a href="#how">How it works</a>
+          <a href="#app">The web app</a>
+          <a href="#call">The Morning Call</a>
+          <a href="#setup">Set it up</a>
+        </nav>
+        <nav aria-label="Project">
+          <h3>Project</h3>
+          <a href="https://github.com/akkki007/miro">Source code</a>
+          <a href="https://github.com/akkki007/miro#readme">README</a>
+          <a href="/reports/overnight-2.html">Shift report</a>
+          <a href="https://github.com/akkki007/miro/blob/main/LICENSE">MIT License</a>
+        </nav>
+        <nav aria-label="Hackathon">
+          <h3>Hackathon</h3>
+          <a href="https://www.wemakedevs.org/hackathons/nightshift">WeMakeDevs Night Shift</a>
+          <a href="https://www.tirioncode.com/">Tirion</a>
+          <a href="https://github.com/future-agi/omega">Omega</a>
+          <a href="https://sonarcloud.io/project/overview?id=akkki007_miro">SonarQube Cloud</a>
+        </nav>
+      </div>
+      <div class="foot-end">
+        <p>© 2026 miro · Built for the WeMakeDevs Night Shift hackathon · MIT licensed</p>
+        <p>Nothing is ever auto-merged.</p>
+      </div>
+    </footer>
+  </body>
+</html>
