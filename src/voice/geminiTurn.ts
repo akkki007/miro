@@ -1,12 +1,10 @@
 /**
- * Turn-based Gemini Live (`gemini-3.8-live`) audio generator for Twilio Trial compatibility:
- * Uses the exact same Gemini Live native audio model (`Aoede`) and live Tirion/Omega tool calls,
- * collects the model's 24 kHz PCM16 audio turn, and wraps it in a standard 44-byte WAV header
- * so Twilio `<Gather input="speech"><Play>...</Play></Gather>` plays warm native Gemini audio
- * with barge-in interruption — even on Twilio Trial accounts where `<Connect><Stream>` is blocked.
+ * Sub-second (~350-600ms) Gemini Flash-Lite conversational turn for the two-way Morning Call,
+ * with full pre-loaded run context, multi-model HTTP 429 failover, instant zero-API farewell,
+ * and live Tirion + Omega tool calls.
  */
 import type { Logger } from "../tools/log.ts";
-import { buildGeminiSetupMessage, DEFAULT_GEMINI_LIVE_MODEL, GEMINI_LIVE_TOOLS, type GeminiLiveConfig, type LiveToolHandlers } from "./geminiLive.ts";
+import { GEMINI_LIVE_TOOLS, type LiveToolHandlers } from "./geminiLive.ts";
 
 const GEMINI_REST_BASE = "https://generativelanguage.googleapis.com/v1beta/models";
 
@@ -42,16 +40,6 @@ export interface ConversationalTurnResult {
   endCall: boolean;
 }
 
-/**
- * Sub-second (~350-600ms) Gemini 2.5 Flash-Lite conversational turn with full pre-loaded run context
- * and live Tirion + Omega tool calls:
- * - Uses `gemini-2.5-flash-lite` (~350ms TTFT on us-east-1, 5x faster than `gemini-2.5-flash`)
- * - Full run context pre-loaded (up to 24 KB — all flaky tests, root causes, fixes, Gatekeeper blocks)
- * - In-memory per-call conversation history
- * - Single LLM roundtrip (tool results return their own natural spoken confirmation immediately)
- * - Only ends the call when the user explicitly asks (`end_call` tool)
- * - Hard 2.8s abort budget so Twilio's 5s `<Gather>` webhook timeout can NEVER be exceeded
- */
 const CLEAR_FAREWELL =
   /^(?:no[,.\s]+)?(?:nope[,.\s]+)?(?:ok(?:ay)?[,.\s]+)?(?:awesome[,.\s]+|great[,.\s]+|thanks?(?:\s+you)?[,.\s]+)*(?:that'?s\s+all|thats\s+all|nothing\s+else|i'?m\s+good|all\s+good|bye(?:\s+bye)?|good\s*bye|end\s+(?:the\s+)?call|hang\s+up)(?:[\s,.!]+(?:that'?s\s+all|thats\s+all|thanks?(?:\s+you)?|bye|good\s*bye))*[.!?\s]*$/i;
 
@@ -68,6 +56,7 @@ export async function runGeminiConversationalTurn(opts: {
   tools: LiveToolHandlers;
   log: Logger;
   model?: string;
+  fetchFn?: typeof fetch;
 }): Promise<ConversationalTurnResult> {
   // Instant (<1ms) zero-API farewell when the caller says "No, that's all", "Thanks, bye", etc.
   if (CLEAR_FAREWELL.test(opts.userSpoken.trim())) {
@@ -75,6 +64,7 @@ export async function runGeminiConversationalTurn(opts: {
     return { reply: "Alright, have a great day!", endCall: true };
   }
 
+  const fetchImpl = opts.fetchFn ?? fetch;
   const models = opts.model ? [opts.model, ...FALLBACK_MODELS.filter((m) => m !== opts.model)] : [...FALLBACK_MODELS];
   const fullContext = opts.contextJson.length > 24_000 ? `${opts.contextJson.slice(0, 24_000)}…` : opts.contextJson;
   const systemText = [
@@ -99,7 +89,7 @@ export async function runGeminiConversationalTurn(opts: {
       const remaining = deadlineMs - Date.now();
       if (remaining < 250) break;
       const url = `${GEMINI_REST_BASE}/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(opts.apiKey)}`;
-      const res = await fetch(url, {
+      const res = await fetchImpl(url, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
@@ -122,6 +112,7 @@ export async function runGeminiConversationalTurn(opts: {
       if (res.status !== 429 && res.status < 500) throw lastErr;
     }
     if (!data) throw lastErr ?? new Error("Gemini turn deadline exhausted");
+
     const parts = data.candidates?.[0]?.content?.parts ?? [];
     const fnCall = parts.map((p) => p.functionCall).find((f): f is { name: string; args?: Record<string, unknown> } => Boolean(f));
 
@@ -149,7 +140,6 @@ export async function runGeminiConversationalTurn(opts: {
         resultText = err instanceof Error ? err.message : "That action hit an error. Check the Miro app.";
       }
       opts.log.append({ type: "voice.sts_tool", runId: opts.runId, callSid: opts.callSid, tool: fnCall.name });
-      // Return tool confirmation directly (no second LLM call -> zero timeout risk!).
       return { reply: resultText, endCall: false };
     }
 
@@ -174,22 +164,6 @@ export async function runGeminiConversationalTurn(opts: {
   }
 }
 
-const GEMINI_LIVE_ENDPOINT =
-  "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent";
-
-/** Downsamples 24 kHz mono PCM16-LE to 8 kHz (3:1 box average) so Twilio downloads WAV clips 3x faster. */
-function downsample24kTo8kPcm(pcm24k: Buffer): Buffer {
-  const samples24 = Math.floor(pcm24k.length / 2);
-  const samples8 = Math.floor(samples24 / 3);
-  const out = Buffer.allocUnsafe(samples8 * 2);
-  for (let i = 0; i < samples8; i++) {
-    const base = i * 6;
-    const avg = Math.round((pcm24k.readInt16LE(base) + pcm24k.readInt16LE(base + 2) + pcm24k.readInt16LE(base + 4)) / 3);
-    out.writeInt16LE(avg, i * 2);
-  }
-  return out;
-}
-
 /** Wraps raw 16-bit mono little-endian PCM bytes in a standard RIFF WAV header. */
 export function pcmToWav(pcm: Buffer, sampleRate = 8_000): Buffer {
   const header = Buffer.alloc(44);
@@ -197,148 +171,14 @@ export function pcmToWav(pcm: Buffer, sampleRate = 8_000): Buffer {
   header.writeUInt32LE(36 + pcm.length, 4);
   header.write("WAVE", 8);
   header.write("fmt ", 12);
-  header.writeUInt32LE(16, 16); // PCM chunk size
-  header.writeUInt16LE(1, 20); // PCM format
-  header.writeUInt16LE(1, 22); // mono
+  header.writeUInt32LE(16, 16);
+  header.writeUInt16LE(1, 20);
+  header.writeUInt16LE(1, 22);
   header.writeUInt32LE(sampleRate, 24);
-  header.writeUInt32LE(sampleRate * 2, 28); // byte rate
-  header.writeUInt16LE(2, 32); // block align
-  header.writeUInt16LE(16, 34); // bits per sample
+  header.writeUInt32LE(sampleRate * 2, 28);
+  header.writeUInt16LE(2, 32);
+  header.writeUInt16LE(16, 34);
   header.write("data", 36);
   header.writeUInt32LE(pcm.length, 40);
   return Buffer.concat([header, pcm]);
-}
-
-interface GeminiTurnMsg {
-  setupComplete?: unknown;
-  serverContent?: {
-    turnComplete?: boolean;
-    modelTurn?: {
-      parts?: { inlineData?: { data?: string } }[];
-    };
-  };
-  toolCall?: {
-    functionCalls?: { id: string; name: string; args?: Record<string, unknown> }[];
-  };
-}
-
-/**
- * Runs one conversational turn against Gemini 3.8 Live (including any tool calls to Tirion/Omega)
- * and returns a playable WAV Buffer of Gemini's native `Aoede` voice response.
- */
-export function generateGeminiVoiceTurn(opts: {
-  gemini: GeminiLiveConfig;
-  runId: string;
-  callSid: string;
-  briefing: string;
-  contextJson: string;
-  userPrompt: string;
-  tools: LiveToolHandlers;
-  log: Logger;
-  timeoutMs?: number;
-}): Promise<Buffer> {
-  const model = opts.gemini.model ?? DEFAULT_GEMINI_LIVE_MODEL;
-  const voiceName = opts.gemini.voiceName ?? "Aoede";
-  const wsUrl = `${GEMINI_LIVE_ENDPOINT}?key=${encodeURIComponent(opts.gemini.apiKey)}`;
-
-  return new Promise<Buffer>((resolvePromise, rejectPromise) => {
-    const ws = new WebSocket(wsUrl);
-    const pcmChunks: Buffer[] = [];
-    let settled = false;
-    let idleTimer: NodeJS.Timeout | undefined;
-
-    const finish = (err?: Error) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      clearTimeout(idleTimer);
-      try { ws.close(); } catch {}
-      if (err) rejectPromise(err);
-      else resolvePromise(pcmToWav(downsample24kTo8kPcm(Buffer.concat(pcmChunks)), 8_000));
-    };
-
-    const timer = setTimeout(() => {
-      if (pcmChunks.length > 0) finish();
-      else finish(new Error("Gemini Live voice turn timed out"));
-    }, opts.timeoutMs ?? 10_000);
-
-    ws.addEventListener("open", () => {
-      ws.send(JSON.stringify(buildGeminiSetupMessage({ model, voiceName, briefing: opts.briefing, contextJson: opts.contextJson })));
-    });
-
-    ws.addEventListener("message", async (ev) => {
-      try {
-        const raw =
-          typeof ev.data === "string"
-            ? ev.data
-            : ev.data instanceof Blob
-              ? await ev.data.text()
-              : Buffer.from(ev.data as ArrayBuffer).toString("utf8");
-        const msg = JSON.parse(raw) as GeminiTurnMsg;
-
-        if (msg.setupComplete) {
-          ws.send(
-            JSON.stringify({
-              clientContent: {
-                turns: [{ role: "user", parts: [{ text: opts.userPrompt }] }],
-                turnComplete: true,
-              },
-            }),
-          );
-          return;
-        }
-
-        const parts = msg.serverContent?.modelTurn?.parts ?? [];
-        for (const p of parts) {
-          if (p.inlineData?.data) {
-            pcmChunks.push(Buffer.from(p.inlineData.data, "base64"));
-            clearTimeout(idleTimer);
-            idleTimer = setTimeout(() => finish(), 900);
-          }
-        }
-
-        const calls = msg.toolCall?.functionCalls ?? [];
-        if (calls.length > 0) {
-          const responses = [];
-          for (const fc of calls) {
-            let resultText: string;
-            try {
-              if (fc.name === "dispatch_tirion_fix") {
-                resultText = await opts.tools.dispatchTirionFix({
-                  testId: String(fc.args?.testId ?? ""),
-                  guidance: String(fc.args?.guidance ?? ""),
-                });
-              } else if (fc.name === "approve_fixes") {
-                resultText = await opts.tools.approveFixes({ pin: String(fc.args?.pin ?? "") });
-              } else if (fc.name === "send_report_link") {
-                resultText = await opts.tools.sendReportLink();
-              } else {
-                resultText = `Unknown tool: ${fc.name}`;
-              }
-            } catch (err) {
-              resultText = err instanceof Error ? err.message : String(err);
-            }
-            opts.log.append({ type: "voice.sts_tool", runId: opts.runId, callSid: opts.callSid, tool: fc.name });
-            responses.push({ id: fc.id, name: fc.name, response: { result: resultText } });
-          }
-          ws.send(JSON.stringify({ toolResponse: { functionResponses: responses } }));
-          return;
-        }
-
-        if (msg.serverContent?.turnComplete && pcmChunks.length > 0) {
-          finish();
-        }
-      } catch (err) {
-        finish(err instanceof Error ? err : new Error(String(err)));
-      }
-    });
-
-    ws.addEventListener("error", () => finish(new Error("Gemini Live WebSocket error")));
-    ws.addEventListener("close", () => {
-      if (!settled) {
-        if (pcmChunks.length > 0) finish();
-        else finish(new Error("Gemini Live WebSocket closed before audio completed"));
-      }
-    });
-  });
 }

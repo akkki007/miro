@@ -1,15 +1,17 @@
-name: CI
+name: CI / CD
 
 on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
   build:
+    name: Build, Test & SonarQube Gate
     runs-on: ubuntu-latest
     env:
       SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
@@ -34,3 +36,110 @@ jobs:
       - name: SonarQube token missing
         if: env.SONAR_TOKEN == ''
         run: echo "::warning::SONAR_TOKEN secret is not set, so the SonarQube scan was skipped."
+
+  deploy:
+    name: Deploy to AWS Production
+    needs: build
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: aws-production-deploy
+      cancel-in-progress: false
+    environment:
+      name: production
+      url: https://miro-voxton.duckdns.org
+    env:
+      AWS_DEPLOY_HOST: ${{ secrets.AWS_DEPLOY_HOST }}
+      AWS_DEPLOY_USER: ${{ secrets.AWS_DEPLOY_USER }}
+      AWS_DEPLOY_SSH_KEY: ${{ secrets.AWS_DEPLOY_SSH_KEY }}
+      AWS_PUBLIC_WEB_URL: ${{ secrets.AWS_PUBLIC_WEB_URL }}
+      AWS_PUBLIC_VOICE_URL: ${{ secrets.AWS_PUBLIC_VOICE_URL }}
+      TARGET_SHA: ${{ github.sha }}
+    steps:
+      - name: Check AWS deploy secrets
+        id: check
+        run: |
+          if [ -n "$AWS_DEPLOY_HOST" ] && [ -n "$AWS_DEPLOY_USER" ] && [ -n "$AWS_DEPLOY_SSH_KEY" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::AWS deploy secrets are not set; skipping production deployment."
+          fi
+
+      - name: Configure SSH key
+        if: steps.check.outputs.ready == 'true'
+        run: |
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "$AWS_DEPLOY_SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          ssh-keyscan -H "$AWS_DEPLOY_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+
+      - name: Deploy ${{ github.sha }} to AWS EC2 with automatic rollback
+        if: steps.check.outputs.ready == 'true'
+        run: |
+          ssh -i ~/.ssh/deploy_key "${AWS_DEPLOY_USER}@${AWS_DEPLOY_HOST}" "TARGET_SHA='${TARGET_SHA}' bash -s" <<'REMOTE'
+          set -euo pipefail
+          cd /opt/miro
+          PREV_SHA=$(git rev-parse HEAD)
+          echo "Previous SHA: $PREV_SHA -> Deploying: $TARGET_SHA"
+
+          rollback() {
+            echo "::error::Health check failed! Rolling back /opt/miro to $PREV_SHA"
+            git reset --hard "$PREV_SHA"
+            npm ci --ignore-scripts --no-audit --no-fund
+            sudo systemctl restart miro-ui miro-voice
+            exit 1
+          }
+
+          git fetch --prune origin main
+          git reset --hard "$TARGET_SHA"
+          npm ci --ignore-scripts --no-audit --no-fund
+          sudo systemctl restart miro-ui miro-voice
+
+          # Wait up to 20s for both local services to pass health checks
+          OK_UI=0
+          OK_VOICE=0
+          for i in $(seq 1 20); do
+            if curl -sf http://127.0.0.1:4174/ >/dev/null 2>&1; then OK_UI=1; fi
+            if [ "$(curl -sf http://127.0.0.1:4175/voice/health 2>/dev/null || true)" = "ok" ]; then OK_VOICE=1; fi
+            if [ "$OK_UI" -eq 1 ] && [ "$OK_VOICE" -eq 1 ]; then break; fi
+            sleep 1
+          done
+
+          if [ "$OK_UI" -ne 1 ] || [ "$OK_VOICE" -ne 1 ]; then
+            rollback
+          fi
+          echo "Local services healthy at $(git log -1 --oneline)"
+          REMOTE
+
+      - name: Verify live public HTTPS endpoints (Web App + Reports + Voice Gateway)
+        if: steps.check.outputs.ready == 'true'
+        run: |
+          set -euo pipefail
+          WEB_URL="${AWS_PUBLIC_WEB_URL:-https://miro-voxton.duckdns.org}"
+          VOICE_URL="${AWS_PUBLIC_VOICE_URL:-https://n1mi1wl8d8.execute-api.us-east-1.amazonaws.com}"
+
+          WEB_CODE=$(curl -sS -o /dev/null -w "%{http_code}" "${WEB_URL}/")
+          REPORT_CODE=$(curl -sS -o /dev/null -w "%{http_code}" "${WEB_URL}/report/")
+          VOICE_BODY=$(curl -sS "${VOICE_URL}/voice/health")
+
+          echo "Web App (${WEB_URL}/): HTTP ${WEB_CODE}"
+          echo "Morning Report (${WEB_URL}/report/): HTTP ${REPORT_CODE}"
+          echo "Voice Gateway (${VOICE_URL}/voice/health): ${VOICE_BODY}"
+
+          test "$WEB_CODE" = "200"
+          test "$REPORT_CODE" = "200"
+          test "$VOICE_BODY" = "ok"
+
+          {
+            echo "## AWS Production Deployment Succeeded"
+            echo "- **Commit:** \`${TARGET_SHA}\`"
+            echo "- **Web App:** [${WEB_URL}/](${WEB_URL}/) (\`HTTP ${WEB_CODE}\`)"
+            echo "- **Morning Report:** [${WEB_URL}/report/](${WEB_URL}/report/) (\`HTTP ${REPORT_CODE}\`)"
+            echo "- **Twilio Voice Gateway:** \`${VOICE_URL}/voice/health\` (\`${VOICE_BODY}\`)"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Clean up SSH key
+        if: always() && steps.check.outputs.ready == 'true'
+        run: rm -f ~/.ssh/deploy_key
