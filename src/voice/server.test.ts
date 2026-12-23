@@ -20,10 +20,10 @@ afterEach(() => {
 });
 
 /** Records that Miro placed this call for this run, as placeCallOnce does. */
-function placed(env: NightShiftEnv, runId: string, callSid: string): void {
+function placed(env: NightShiftEnv, runId: string, callSid: string, token?: string): void {
   const dir = pipelinePaths(env.stateDir, runId).dir;
   mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, `call-${callSid}.json`), JSON.stringify({ state: "placed", at: "2026-12-23T07:00:00Z", mode: "two-way", callSid }));
+  writeFileSync(join(dir, `call-${callSid}.json`), JSON.stringify({ state: "placed", at: "2026-12-23T07:00:00Z", mode: "two-way", callSid, ...(token ? { token } : {}) }));
 }
 
 async function voice(env: NightShiftEnv, overrides: Partial<VoiceServerOptions> = {}) {
@@ -50,9 +50,9 @@ async function voice(env: NightShiftEnv, overrides: Partial<VoiceServerOptions> 
     return { status: res.status, body: (await res.text()).replaceAll("&apos;", "'") };
   };
   /** Starts a call on `runId` and returns a function that presses keys / says things on it. */
-  const call = (runId: string) => {
+  const call = (runId: string, token?: string) => {
     const CallSid = newSid();
-    placed(env, runId, CallSid);
+    placed(env, runId, CallSid, token);
     return { CallSid, send: (path: string, extra: Record<string, string> = {}) => post(path, { CallSid, AccountSid: SID, ...extra }) };
   };
   return { base, post, call, twilio };
@@ -84,6 +84,37 @@ describe("voice server", () => {
     expect((await post("/voice/answer", { CallSid }, { signedPath: "/voice/menu" })).status).toBe(403);
     expect(await post("/voice/answer", { CallSid: newSid() })).toEqual({ status: 403, body: "Unknown call" });
     expect(await post("/voice/answer", { CallSid: "CA123" })).toEqual({ status: 403, body: "Unknown call" });
+    expect((await post("/voice/answer", { CallSid })).status).toBe(200);
+  });
+
+  test("a request with no signature header at all is accepted only with this call's URL secret", async () => {
+    const SECRET = "ab".repeat(24);
+    const { post, call } = await voice(env);
+    const { CallSid } = call("night", SECRET);
+    const noSig = { signature: null } as const;
+    // Right secret, no signature: accepted, and the follow-up URLs carry the secret on.
+    const ok = await post(`/voice/answer?t=${SECRET}`, { CallSid }, noSig);
+    expect(ok.status).toBe(200);
+    expect(ok.body).toContain(`action="${PUBLIC}/voice/menu?t=${SECRET}"`);
+    expect(ok.body).not.toMatch(new RegExp(`${PUBLIC}/voice/[a-z]+(?!\\?t=)["<]`));
+    const menu = await post(`/voice/menu?t=${SECRET}`, { CallSid, Digits: "1" }, noSig);
+    expect(menu.status).toBe(200);
+    expect(menu.body).toContain(`<Redirect method="POST">${PUBLIC}/voice/answer?t=${SECRET}</Redirect>`);
+    expect(logOf(env, "night")).not.toContain(SECRET);
+    // No secret, wrong secret, a secret of the wrong length, and another call's secret: all refused.
+    expect((await post("/voice/answer", { CallSid }, noSig)).status).toBe(403);
+    expect((await post(`/voice/answer?t=${"cd".repeat(24)}`, { CallSid }, noSig)).status).toBe(403);
+    expect((await post("/voice/answer?t=ab", { CallSid }, noSig)).status).toBe(403);
+    const other = call("night", "ef".repeat(24));
+    expect((await post(`/voice/answer?t=${SECRET}`, { CallSid: other.CallSid }, noSig)).status).toBe(403);
+    // A call placed without a secret (one-way, or an old call) cannot be opened by guessing an empty one.
+    const old = call("night");
+    expect((await post("/voice/answer?t=", { CallSid: old.CallSid }, noSig)).status).toBe(403);
+    // The secret never rescues a request that carries a wrong signature.
+    expect((await post(`/voice/answer?t=${SECRET}`, { CallSid }, { signature: "bogus" })).status).toBe(403);
+    // Secret right but the call is unknown to Miro.
+    expect((await post(`/voice/answer?t=${SECRET}`, { CallSid: newSid() }, noSig)).status).toBe(403);
+    // A valid signature still works without any secret.
     expect((await post("/voice/answer", { CallSid })).status).toBe(200);
   });
 
@@ -253,4 +284,38 @@ test("approving by phone answers the real Omega gate once, and the report says s
   const again = call("dawn");
   expect((await again.send("/voice/answer")).body).not.toContain("Press 9");
   expect((await again.send("/voice/menu", { Digits: "9" })).body).toContain("This run was already decided. Approved by the owner by phone at 07:04 UTC.");
+});
+
+describe("voice server connection robustness (the mid-call \"could not reach the server\" error)", () => {
+  let env: NightShiftEnv;
+  beforeAll(async () => {
+    ({ env } = await waitingHunt("ns-voice-robust-", "night"));
+  }, 30_000);
+
+  test("never lets a socket outlive the 5 s Node default, and closes each TwiML response", async () => {
+    const { base, call } = await voice(env);
+    const server = servers.at(-1)!;
+    // Node's 5 s default races with Twilio/tunnel connection reuse: the cause of the mid-call error.
+    expect(server.keepAliveTimeout).toBeGreaterThanOrEqual(60_000);
+    expect(server.headersTimeout).toBeGreaterThan(server.keepAliveTimeout);
+    const { CallSid } = call("night");
+    const form = { CallSid, AccountSid: SID };
+    const sig = twilioSignature(TOKEN, `${PUBLIC}/voice/answer`, form);
+    const res = await fetch(`${base}/voice/answer`, {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded", "x-twilio-signature": sig },
+      body: new URLSearchParams(form).toString(),
+    });
+    expect(res.headers.get("connection")).toBe("close");
+    expect(res.headers.get("content-type")).toContain("text/xml");
+  });
+
+  test("a failing Gemini turn keeps the call alive with a spoken retry instead of hanging up", async () => {
+    const { call } = await voice(env, { geminiLive: { apiKey: "invalid-key-for-test", model: "gemini-3.8-live" } });
+    const { send } = call("night");
+    const turn = await send("/voice/sts-turn", { SpeechResult: "What was the exact issue?" });
+    expect(turn.status).toBe(200);
+    expect(turn.body).toContain("<Gather input=\"speech\"");
+    expect(turn.body).toContain("speechModel=\"phone_call\"");
+  }, 20_000);
 });

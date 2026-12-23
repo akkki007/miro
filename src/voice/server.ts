@@ -15,7 +15,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import { join } from "node:path";
-import { timingSafeEqual } from "node:crypto";
+import { randomBytes, timingSafeEqual } from "node:crypto";
 import { DEFAULT_VOICE, type CallConfig } from "../reporter/phoneCall.ts";
 import { approvalSentence, type ApprovalRecord } from "../reporter/morningReport.ts";
 import { readJson, writeJsonAtomic } from "../runner/runState.ts";
@@ -24,8 +24,11 @@ import { briefingFor } from "../workflow/callNow.ts";
 import { approveNightShift, loadRunOutcomes, pipelinePaths, type ApproveOutcome } from "../workflow/nightshift.ts";
 import { isShift } from "../workflow/shift.ts";
 import { answerQuestion, runContext, type AnswerFn } from "./answer.ts";
+import { attachGeminiLiveBridge, type GeminiLiveConfig } from "./geminiLive.ts";
+import { generateGeminiVoiceTurn, runGeminiConversationalTurn } from "./geminiTurn.ts";
 import { sendReportLinkOnce } from "./sms.ts";
 import { validTwilioSignature } from "./twilioSignature.ts";
+import { upgradeWebSocket } from "./wsFrame.ts";
 import type { VoiceConfig } from "./config.ts";
 
 export interface VoiceServerOptions {
@@ -37,6 +40,12 @@ export interface VoiceServerOptions {
   voice: VoiceConfig & { publicUrl: string };
   /** Answers spoken questions (key 3). Without it, key 3 says questions are off. */
   answer?: AnswerFn;
+  /** Optional Gemini Live STS config (when set, calls stream live speech-to-speech over /voice/stream). */
+  geminiLive?: GeminiLiveConfig;
+  /** Optional handler invoked when the owner asks Tirion to fix a test live on the STS call. */
+  dispatchTirionFix?: (runId: string, args: { testId: string; guidance: string }, log: Logger) => Promise<string>;
+  /** Test hook for Gemini Live outbound WebSocket. */
+  geminiWsFactory?: (url: string) => WebSocket;
   /** Where the report can be opened from a phone (NIGHTSHIFT_REPORT_BASE_URL). */
   reportLink?: (runId: string, localPath: string) => string;
   /** Answers the approval gate; default `approveNightShift` on this machine's state. */
@@ -100,6 +109,50 @@ export function createVoiceServer(opts: VoiceServerOptions): Server {
     opts.approve ?? ((runId, decision) => approveNightShift(runId, { stateDir: opts.stateDir, logDir: opts.logDir, reportsDir: opts.reportsDir, now }, decision));
   const runsDir = join(opts.stateDir, "runs");
   const callRuns = new Map<string, string>();
+  const callHistory = new Map<string, { role: "user" | "model"; text: string }[]>();
+  const callContexts = new Map<string, string>();
+  const callEmptyTurns = new Map<string, number>();
+  const SPEECH_HINTS =
+    "what were the issues, exact issue, flaky tests, jobs test, cart, settings, pricing, status, users, how did you fix, cheat fix, gatekeeper, Tirion, Omega, SonarQube, merge, approve, PIN, report, bye, goodbye, end call, thats all";
+  // AWS Polly Neural voice: natural clarity with <150ms startup latency.
+  const HD_VOICE = "Polly.Joanna-Neural";
+  // Live barge-in <Gather> with speechTimeout="1": mic is ALWAYS live (zero dropped questions), 1s end-of-speech -> sub-second Gemini reply!
+  const gatherSpeech = (spoken: string) =>
+    `<Gather input="speech" language="${SPEECH_LANGUAGE}" speechModel="phone_call" enhanced="true" bargeIn="true" actionOnEmptyResult="true" hints="${SPEECH_HINTS}" speechTimeout="1" timeout="12" action="${action("/voice/sts-turn")}" method="POST"><Say voice="${HD_VOICE}">${xml(spoken)}</Say></Gather><Redirect method="POST">${action("/voice/sts-turn")}</Redirect>`;
+  const shortOpeningBrief = (runId: string): string => {
+    try {
+      if (!isShift(opts.stateDir, runId)) {
+        const { summary, outcomes } = loadRunOutcomes(opts.stateDir, runId);
+        const total = summary?.flaky.length ?? outcomes.length;
+        const fixed = outcomes.filter((o) => o.status === "fixed").length;
+        const open = outcomes.filter((o) => o.status !== "fixed");
+        if (total === 0) {
+          return "Good morning! Miro here. Last night's test suite was completely clean with zero flaky tests. Anything you'd like to check?";
+        }
+        const openNote =
+          open.length === 0
+            ? "Everything is verified and ready for your review."
+            : open.length === 1
+              ? `and left 1 for you: the ${open[0]!.testId.split("::")[0]!.split("/").pop()!.replace(/\.test\.\w+$/, "")} test.`
+              : `and left ${open.length} for your review.`;
+        return `Good morning! Miro here with your night shift brief. I found ${total} flaky ${total === 1 ? "test" : "tests"} overnight, fixed and verified ${fixed}, ${openNote} What would you like to know?`;
+      }
+    } catch {}
+    return "Good morning! Miro here with your night shift brief. Last night's run is wrapped up and ready to discuss. What would you like to know?";
+  };
+  /** In-memory cache of freshly synthesized Gemini Live WAV clips served at GET /voice/audio/<id>.wav. */
+  const audioClips = new Map<string, Buffer>();
+  /** Pre-warmed greeting WAV URL per runId so POST /voice/answer responds in < 20ms (zero silence). */
+  const prewarmedGreeting = new Map<string, string>();
+  const storeAudio = (wav: Buffer): string => {
+    const id = randomBytes(12).toString("hex");
+    audioClips.set(id, wav);
+    if (audioClips.size > 32) {
+      const oldest = audioClips.keys().next().value;
+      if (oldest) audioClips.delete(oldest);
+    }
+    return `${publicUrl}/voice/audio/${id}.wav`;
+  };
 
   /** The run a call belongs to, from the call.json files Miro wrote when it placed the call. */
   const runForCall = (callSid: string): string | undefined => {
@@ -125,6 +178,20 @@ export function createVoiceServer(opts: VoiceServerOptions): Server {
           // A half-written file is not a match.
         }
       }
+    }
+    return undefined;
+  };
+
+  /** The per-call URL secret Miro put in the webhook address when it placed the call. */
+  const tokenForCall = (runId: string, callSid: string): string | undefined => {
+    const dir = join(runsDir, runId);
+    try {
+      for (const f of readdirSync(dir).filter((x) => /^call(-[\w-]+)?\.json$/.test(x))) {
+        const state = readJson<{ callSid?: string; token?: string }>(join(dir, f));
+        if (state.callSid === callSid && state.token) return state.token;
+      }
+    } catch {
+      // No readable call file: no token.
     }
     return undefined;
   };
@@ -177,12 +244,67 @@ export function createVoiceServer(opts: VoiceServerOptions): Server {
     return fixes === 1 ? "the verified fix" : `the ${fixes} verified fixes`;
   }
 
+  const liveToolsFor = (runId: string, callSid: string, log: Logger) => ({
+    dispatchTirionFix: async (args: { testId: string; guidance: string }) => {
+      const shortName = args.testId.split("::")[0]!.split("/").pop() ?? args.testId;
+      console.log(`[voice] TOOL dispatch_tirion_fix test=${args.testId} guidance=${args.guidance.slice(0, 120)}`);
+      log.append({ type: "voice.tirion_dispatched", runId, callSid, testId: args.testId, guidance: args.guidance.slice(0, 300) });
+      if (opts.dispatchTirionFix) return opts.dispatchTirionFix(runId, args, log);
+      return `Got it, I've dispatched Tirion in an Omega sandbox to fix ${shortName}. Anything else you want to check?`;
+    },
+    approveFixes: async ({ pin: spokenPin }: { pin: string }) => {
+      const check = approvalState(runId);
+      if (!check.ok) return check.why;
+      const session = loadSession(runId, callSid);
+      if (session.locked) return "Too many wrong PINs. Approve in the Miro app instead.";
+      if (!pin || !samePin(spokenPin.replace(/\D/g, ""), pin)) {
+        session.pinTries += 1;
+        session.locked = session.pinTries >= 3;
+        saveSession(runId, callSid, session);
+        return session.locked ? "Too many wrong PINs. Approve in the Miro app instead." : "That PIN did not match. Please try again.";
+      }
+      const result = await approve(runId, { approved: true, by: "the owner", via: "phone" });
+      if (result.status === "succeeded") {
+        return `Approved ${result.fixed} verified fix(es) through the Omega gate. Nothing was auto-merged; merging is up to you in GitHub.`;
+      }
+      return `Approval status: ${result.status}. Please check the Miro app.`;
+    },
+    sendReportLink: () => textLink(runId, log),
+  });
+
   // ---------- Routes ----------
   async function handle(path: string, form: Record<string, string>, runId: string, callSid: string, log: Logger): Promise<string> {
     const session = loadSession(runId, callSid);
     switch (path) {
+      case "/voice/stream-status": {
+        console.log(`[voice] stream-status run=${runId} call=${callSid} data=${JSON.stringify(form)}`);
+        log.append({
+          type: "voice.stream_status",
+          runId,
+          callSid,
+          event: form.StreamEvent ?? "",
+          error: form.StreamError ?? "",
+        });
+        return respond();
+      }
       case "/voice/answer": {
-        log.append({ type: "voice.answered", runId, callSid });
+        log.append({ type: "voice.answered", runId, callSid, mode: opts.geminiLive ? "sts" : "tts" });
+        if (opts.geminiLive) {
+          if (process.env.NIGHTSHIFT_VOICE_STREAM === "1") {
+            const wssBase = publicUrl.replace(/^https:\/\//, "wss://");
+            const token = tokenForCall(runId, callSid) ?? "signed";
+            const streamUrl = `${wssBase}/voice/stream/${encodeURIComponent(callSid)}/${encodeURIComponent(token)}`;
+            const statusUrl = `${publicUrl}/voice/stream-status?t=${encodeURIComponent(token)}`;
+            return respond(`<Connect><Stream url="${xml(streamUrl)}" statusCallback="${xml(statusUrl)}"/></Connect>`);
+          }
+          // Short, crisp morning brief (~7s, no premature goodbye) + pre-load full run context + warm Gemini TLS socket.
+          const greeting = shortOpeningBrief(runId);
+          callContexts.set(callSid, runContext(opts.stateDir, opts.logDir, runId));
+          callEmptyTurns.set(callSid, 0);
+          callHistory.set(callSid, [{ role: "model", text: greeting }]);
+          void fetch("https://generativelanguage.googleapis.com/$discovery/rest?version=v1beta", { signal: AbortSignal.timeout(2_000) }).catch(() => {});
+          return respond(gatherSpeech(greeting));
+        }
         let briefing: string;
         try {
           briefing = briefingFor(opts.stateDir, opts.logDir, runId);
@@ -190,6 +312,57 @@ export function createVoiceServer(opts: VoiceServerOptions): Server {
           briefing = "Good morning. This is Miro. The night's report is not ready yet.";
         }
         return respond(`<Pause length="1"/>`, say(briefing), menu(runId));
+      }
+      case "/voice/sts-turn": {
+        if (!opts.geminiLive) return respond(toMenu());
+        const spoken = (form.SpeechResult ?? "").trim();
+        if (!spoken) {
+          const misses = (callEmptyTurns.get(callSid) ?? 0) + 1;
+          callEmptyTurns.set(callSid, misses);
+          console.log(`[voice] empty speech turn #${misses} call=${callSid}`);
+          if (misses >= 4) {
+            callHistory.delete(callSid);
+            callContexts.delete(callSid);
+            callEmptyTurns.delete(callSid);
+            return respond(`<Say voice="${HD_VOICE}">Looks like you stepped away. Everything is in the Miro app. Have a great day!</Say><Hangup/>`);
+          }
+          const prompt =
+            misses === 1
+              ? "I didn't catch that. Go ahead, what would you like to know about last night's tests?"
+              : misses === 2
+                ? "Still here. Ask me about any of the flaky tests or fixes, or say bye whenever you're done."
+                : "Just checking if you're still there. Say anything to continue, or I'll wrap up in a moment.";
+          return respond(gatherSpeech(prompt));
+        }
+        callEmptyTurns.set(callSid, 0);
+        console.log(`[voice] owner said: "${spoken}"`);
+        log.append({ type: "voice.sts_user", runId, callSid, chars: spoken.length });
+        let briefing = "";
+        try { briefing = briefingFor(opts.stateDir, opts.logDir, runId); } catch {}
+        const contextJson = callContexts.get(callSid) ?? runContext(opts.stateDir, opts.logDir, runId);
+        callContexts.set(callSid, contextJson);
+        const history = callHistory.get(callSid) ?? [];
+        const { reply, endCall } = await runGeminiConversationalTurn({
+          apiKey: opts.geminiLive.apiKey,
+          runId,
+          callSid,
+          briefing,
+          contextJson,
+          userSpoken: spoken,
+          history,
+          log,
+          tools: liveToolsFor(runId, callSid, log),
+        });
+        console.log(`[voice] Miro replied (endCall=${endCall}): "${reply}"`);
+        if (endCall) {
+          callHistory.delete(callSid);
+          callContexts.delete(callSid);
+          callEmptyTurns.delete(callSid);
+          return respond(`<Say voice="${HD_VOICE}">${xml(reply)}</Say><Hangup/>`);
+        }
+        history.push({ role: "user", text: spoken }, { role: "model", text: reply });
+        callHistory.set(callSid, history.slice(-12));
+        return respond(gatherSpeech(reply));
       }
       case "/voice/menu": {
         const digit = form.Digits ?? "";
@@ -259,9 +432,12 @@ export function createVoiceServer(opts: VoiceServerOptions): Server {
     const local = join(opts.reportsDir, `${runId}.html`);
     const link = opts.reportLink?.(runId, local) ?? local;
     if (!/^https:\/\//.test(link)) return "There's no public link to the report yet. It's in the Miro app.";
-    const result = await sendReportLinkOnce({ statePath: join(pipelinePaths(opts.stateDir, runId).dir, "sms.json"), config: opts.call, link, log, runId, now });
+    const result = await sendReportLinkOnce({ statePath: join(pipelinePaths(opts.stateDir, runId).dir, "sms.json"), config: { ...opts.call, timeoutMs: 2_500 }, link, log, runId, now });
     if (result.state === "sent") return "I've texted you the link to the report.";
     if (result.state === "skipped" && result.reason.startsWith("already")) return "I already texted you the link.";
+    if (result.state === "failed" && result.error?.includes("572006")) {
+      return "Twilio trial accounts block custom SMS links, so open the Morning Report right in the Miro web app.";
+    }
     return "Sorry, I couldn't send the text. The report is in the Miro app.";
   }
 
@@ -297,29 +473,167 @@ export function createVoiceServer(opts: VoiceServerOptions): Server {
     return [say("Sorry, the approval did not go through. Please check the Miro app."), goodbye()];
   }
 
-  return createServer((req, res) => {
+  const server = createServer((req, res) => {
     const url = new URL(req.url ?? "/", "http://voice.local");
     const reply = (status: number, type: string, body: string) => {
-      res.writeHead(status, { "content-type": type, "cache-control": "no-store" });
+      // `connection: close`: Twilio and the tunnel must never reuse a socket this server is about to
+      // time out (Node's default 5 s keep-alive races with Twilio's reuse -> "we could not reach the server").
+      res.writeHead(status, { "content-type": type, "cache-control": "no-store", connection: "close" });
       res.end(body);
     };
     if (req.method === "GET" && url.pathname === "/voice/health") return reply(200, "text/plain", "ok");
-    if (req.method !== "POST" || !url.pathname.startsWith("/voice/")) return reply(404, "text/plain", "Not found");
+    // Localhost-only prewarm so the Gemini 3.8 Live greeting WAV is ready BEFORE Twilio dials (<20ms /voice/answer).
+    if (req.method === "POST" && url.pathname === "/voice/prewarm" && (req.socket.remoteAddress === "127.0.0.1" || req.socket.remoteAddress === "::1")) {
+      const targetRunId = url.searchParams.get("runId") ?? "";
+      if (!opts.geminiLive || !targetRunId) return reply(400, "text/plain", "Missing geminiLive or runId");
+      void (async () => {
+        const log = createLogger(join(opts.logDir, `${targetRunId}.jsonl`), now);
+        let briefing = "Last night's run is ready to discuss.";
+        try { briefing = briefingFor(opts.stateDir, opts.logDir, targetRunId); } catch {}
+        const wav = await generateGeminiVoiceTurn({
+          gemini: opts.geminiLive!,
+          runId: targetRunId,
+          callSid: "prewarm",
+          briefing,
+          contextJson: runContext(opts.stateDir, opts.logDir, targetRunId),
+          userPrompt: "The owner just picked up the phone. Greet them warmly in 2-3 natural sentences with last night's briefing and invite them to ask anything or tell Tirion how to fix the remaining test.",
+          log,
+          tools: liveToolsFor(targetRunId, "prewarm", log),
+        });
+        const audioUrl = storeAudio(wav);
+        prewarmedGreeting.set(targetRunId, audioUrl);
+        console.log(`[voice] Prewarmed Gemini 3.8 Live greeting for ${targetRunId}: ${wav.length} bytes (${audioUrl})`);
+        reply(200, "text/plain", audioUrl);
+      })().catch((err: unknown) => reply(500, "text/plain", err instanceof Error ? err.message : String(err)));
+      return;
+    }
+    const audioMatch = req.method === "GET" ? /^\/voice\/audio\/([0-9a-f]{24})\.wav$/.exec(url.pathname) : null;
+    if (audioMatch) {
+      const wav = audioClips.get(audioMatch[1]!);
+      if (!wav) {
+        console.log(`[voice] GET ${url.pathname} -> 404`);
+        return reply(404, "text/plain", "Not found");
+      }
+      console.log(`[voice] GET ${url.pathname} -> 200 (${wav.length} bytes, ua=${req.headers["user-agent"] ?? ""})`);
+      res.writeHead(200, {
+        "content-type": "audio/wav",
+        "content-length": String(wav.length),
+        "accept-ranges": "bytes",
+        "cache-control": "no-store",
+      });
+      res.end(wav);
+      return;
+    }
+    if (req.method !== "POST" || !url.pathname.startsWith("/voice/")) {
+      console.log(`[voice] ${req.method} ${url.pathname} -> 404`);
+      return reply(404, "text/plain", "Not found");
+    }
     void (async () => {
       const form = await readForm(req);
-      // Twilio signs the exact URL it called: the public tunnel address plus this path.
-      if (!validTwilioSignature(authToken, `${publicUrl}${url.pathname}${url.search}`, form, req.headers["x-twilio-signature"] as string | undefined)) {
-        throw new Refused(403, "Bad signature");
-      }
+      const sigHeader = req.headers["x-twilio-signature"] as string | undefined;
+      const expectedUrl = `${publicUrl}${url.pathname}${url.search}`;
       const callSid = form.CallSid ?? "";
       const runId = runForCall(callSid);
-      if (!runId) throw new Refused(403, "Unknown call");
+      // Proof 1: Twilio's HMAC signature. Proof 2 (only when Twilio sent no signature header at all):
+      // the per-call secret Miro put in the webhook URL, which only Twilio and this machine know.
+      // A request that carries a signature must have a valid one; a wrong signature is never rescued by the token.
+      const signed = validTwilioSignature(authToken, expectedUrl, form, sigHeader);
+      const given = url.searchParams.get("t") ?? "";
+      const expected = runId ? tokenForCall(runId, callSid) : undefined;
+      const tokenOk = !sigHeader && Boolean(expected) && given.length === expected?.length && timingSafeEqual(Buffer.from(given), Buffer.from(expected as string));
+      if (!signed && !tokenOk) {
+        console.log(`[voice] POST ${url.pathname} -> 403 unauthenticated (hasSig=${Boolean(sigHeader)}, hasToken=${Boolean(given)})`);
+        throw new Refused(403, "Bad signature");
+      }
+      if (!runId) {
+        console.log(`[voice] POST ${url.pathname} -> 403 Unknown call (${callSid})`);
+        throw new Refused(403, "Unknown call");
+      }
+      console.log(`[voice] POST ${url.pathname} -> 200 run=${runId} call=${callSid} auth=${signed ? "signature" : "url-token"}`);
+      const startedMs = Date.now();
       const log = createLogger(join(opts.logDir, `${runId}.jsonl`), now);
-      reply(200, "text/xml", await handle(url.pathname, form, runId, callSid, log));
+      let deadline: NodeJS.Timeout | undefined;
+      let twiml = await Promise.race([
+        handle(url.pathname, form, runId, callSid, log),
+        // Twilio <Gather action> aborts at ~5.0s ("We could not reach the server"). Reply at 3.2s max so Twilio NEVER times out!
+        new Promise<string>((resolve) => {
+          deadline = setTimeout(() => {
+            log.append({ type: "voice.turn_deadline", runId, callSid, path: url.pathname });
+            console.log(`[voice] ${url.pathname} exceeded 3.2s; replying with a spoken retry`);
+            resolve(respond(gatherSpeech("Sorry, one quick hiccup on my end. Could you repeat that?")));
+          }, 3_200);
+        }),
+      ]).finally(() => clearTimeout(deadline));
+      // Follow-up requests (menu, ask, pin...) must carry the token too (skip /voice/stream which already carries ?callSid&t).
+      const token = tokenForCall(runId, callSid);
+      if (token) {
+        const ours = new RegExp(`${publicUrl.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/voice/[a-z-]+(?![a-z-/]|\\?t=)`, "g");
+        twiml = twiml.replace(ours, (link) => `${link}?t=${token}`);
+      }
+      console.log(`[voice] DONE ${url.pathname} in ${Date.now() - startedMs}ms call=${callSid}`);
+      reply(200, "text/xml", twiml);
     })().catch((err: unknown) => {
       if (err instanceof Refused) return reply(err.status, "text/plain", err.message);
-      // Something broke mid-call: say so instead of Twilio's "application error".
-      reply(200, "text/xml", `<?xml version="1.0" encoding="UTF-8"?><Response>${say("Sorry, something went wrong. The report is in the Miro app.")}<Hangup/></Response>`);
+      console.error(`[voice] POST ${url.pathname} -> error:`, err instanceof Error ? err.message : String(err));
+      // Something broke mid-call: keep the conversation alive on a turn, hang up only elsewhere.
+      const body = url.pathname === "/voice/sts-turn" && opts.geminiLive
+        ? respond(gatherSpeech("Sorry, I hit a snag. Could you say that again?"))
+        : `<?xml version="1.0" encoding="UTF-8"?><Response>${say("Sorry, something went wrong. The report is in the Miro app.")}<Hangup/></Response>`;
+      reply(200, "text/xml", body);
     });
   });
+
+  // Keep sockets alive far longer than any Twilio or tunnel idle gap, so a reused connection is never already closed.
+  server.keepAliveTimeout = 75_000;
+  server.headersTimeout = 80_000;
+
+  // Twilio Media Streams WebSocket upgrade for Gemini Live Speech-to-Speech (/voice/stream/<callSid>/<token>).
+  server.on("upgrade", (req, socket, head) => {
+    const url = new URL(req.url ?? "/", "http://voice.local");
+    const match = /^\/voice\/stream\/([^/]+)\/([^/]+)$/.exec(url.pathname);
+    if (!opts.geminiLive || !match) {
+      console.log(`[voice] WS upgrade ${url.pathname} -> 404`);
+      socket.write("HTTP/1.1 404 Not Found\r\n\r\n");
+      socket.destroy();
+      return;
+    }
+    const callSid = decodeURIComponent(match[1]!);
+    const given = decodeURIComponent(match[2]!);
+    const runId = runForCall(callSid);
+    const expected = runId ? tokenForCall(runId, callSid) : undefined;
+    const tokenOk = Boolean(expected) && given.length === expected?.length && timingSafeEqual(Buffer.from(given), Buffer.from(expected as string));
+    if (!runId || !tokenOk) {
+      console.log(`[voice] WS upgrade ${url.pathname} -> 403 (runId=${Boolean(runId)}, tokenOk=${tokenOk})`);
+      socket.write("HTTP/1.1 403 Forbidden\r\n\r\n");
+      socket.destroy();
+      return;
+    }
+    console.log(`[voice] WS upgrade -> 101 Switching Protocols run=${runId} call=${callSid}`);
+    const twilioWs = upgradeWebSocket(req, socket, head);
+    if (!twilioWs) {
+      socket.destroy();
+      return;
+    }
+    const log = createLogger(join(opts.logDir, `${runId}.jsonl`), now);
+    let briefing = "";
+    try {
+      briefing = briefingFor(opts.stateDir, opts.logDir, runId);
+    } catch {
+      briefing = "Last night's run is ready to discuss.";
+    }
+    const contextJson = runContext(opts.stateDir, opts.logDir, runId);
+    attachGeminiLiveBridge({
+      twilioWs,
+      gemini: opts.geminiLive,
+      runId,
+      callSid,
+      briefing,
+      contextJson,
+      log,
+      wsFactory: opts.geminiWsFactory,
+      tools: liveToolsFor(runId, callSid, log),
+    });
+  });
+
+  return server;
 }

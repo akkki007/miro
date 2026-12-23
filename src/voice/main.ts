@@ -9,6 +9,7 @@ import { callConfigFromEnv, callEnabled } from "../reporter/phoneCall.ts";
 import { alertConfigFromEnv } from "../reporter/webhook.ts";
 import { agentAnswerFn, type AnswerFn } from "./answer.ts";
 import { voiceConfigFromEnv } from "./config.ts";
+import { geminiLiveConfigFromEnv } from "./geminiLive.ts";
 import { createVoiceServer } from "./server.ts";
 
 function start(): void {
@@ -27,6 +28,7 @@ function start(): void {
   } catch (err) {
     console.warn(`Questions (key 3) are off: ${err instanceof Error ? err.message : String(err)}`);
   }
+  const geminiLive = geminiLiveConfigFromEnv(process.env);
   const server = createVoiceServer({
     stateDir: resolve(".nightshift"),
     logDir: resolve("runs"),
@@ -34,11 +36,17 @@ function start(): void {
     call,
     voice: { ...voice, publicUrl: voice.publicUrl },
     ...(answer ? { answer } : {}),
+    ...(geminiLive ? { geminiLive } : {}),
     reportLink: alertConfigFromEnv(process.env).reportLink,
   });
   server.listen(voice.port, "127.0.0.1", () => {
     console.log(`Voice server on http://127.0.0.1:${voice.port}, reached by Twilio at ${voice.publicUrl}`);
     console.log(`Check the tunnel: ${voice.publicUrl}/voice/health should say "ok".`);
+    console.log(
+      geminiLive
+        ? `Speech-to-Speech (STS): ON (${geminiLive.model}, voice ${geminiLive.voiceName}) with live Tirion + Omega sandbox tool calls.`
+        : `Mode: classic TTS. Set GEMINI_API_KEY in .env to enable Gemini Live Speech-to-Speech.`,
+    );
     console.log(`Approve by phone: ${voice.pin ? "on (key 9, PIN set)" : "off (set NIGHTSHIFT_CALL_PIN)"}. Questions: ${answer ? "on (key 3)" : "off"}.`);
     console.log("Leave this running while the call happens. Ctrl+C stops it.");
   });

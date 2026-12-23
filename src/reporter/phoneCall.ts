@@ -4,6 +4,7 @@
  * out. The auth token and phone numbers are secrets: they are never logged, and Twilio's error
  * messages are scrubbed of them.
  */
+import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { readJson, writeJsonAtomic } from "../runner/runState.ts";
 import type { Logger } from "../tools/log.ts";
@@ -42,6 +43,11 @@ export interface CallState {
   mode?: "two-way" | "one-way";
   /** Twilio's id for the call (not a secret). */
   callSid?: string;
+  /**
+   * Secret in the webhook URL (?t=...), generated per call. Fallback proof that a request is ours when
+   * Twilio sends no X-Twilio-Signature (seen on trial accounts). Never logged.
+   */
+  token?: string;
   status?: number;
   error?: string;
 }
@@ -75,7 +81,7 @@ export function callConfigFromEnv(procEnv: NodeJS.ProcessEnv): CallConfig {
 /** True when the voice server answers through its public address. Never throws. */
 export async function voiceServerUp(url: string): Promise<boolean> {
   try {
-    const res = await fetch(url, { method: "GET", signal: AbortSignal.timeout(3_000) });
+    const res = await fetch(url, { method: "GET", signal: AbortSignal.timeout(8_000) });
     return res.ok && (await res.text()).trim() === "ok";
   } catch {
     return false;
@@ -168,10 +174,11 @@ export async function placeCallOnce(opts: {
     else opts.log.append({ type: "call.voice_unreachable", runId: opts.runId, note: "voice server did not answer; placing the one-way call" });
   }
   const mode = answerUrl ? "two-way" : "one-way";
+  const token = answerUrl ? randomBytes(24).toString("hex") : undefined;
   const body = new URLSearchParams(
-    answerUrl ? { To: config.to, From: config.from, Url: answerUrl, Method: "POST" } : { To: config.to, From: config.from, Twiml: opts.twiml() },
+    answerUrl ? { To: config.to, From: config.from, Url: `${answerUrl}?t=${token}` } : { To: config.to, From: config.from, Twiml: opts.twiml() },
   ).toString();
-  writeJsonAtomic(opts.statePath, { state: "dialing", at: now().toISOString(), mode } satisfies CallState);
+  writeJsonAtomic(opts.statePath, { state: "dialing", at: now().toISOString(), mode, ...(token ? { token } : {}) } satisfies CallState);
   opts.log.append({ type: "call.dialing", runId: opts.runId, mode });
   const fetchFn: CallFetchFn = config.fetchFn ?? ((u, init) => fetch(u, init));
   try {
@@ -189,7 +196,7 @@ export async function placeCallOnce(opts: {
     } catch {
       // Placed, but Twilio's answer could not be read: the call still went out.
     }
-    const placed: CallState = { state: "placed", at: now().toISOString(), mode, status: res.status, ...(callSid ? { callSid } : {}) };
+    const placed: CallState = { state: "placed", at: now().toISOString(), mode, status: res.status, ...(callSid ? { callSid } : {}), ...(token ? { token } : {}) };
     writeJsonAtomic(opts.statePath, placed);
     opts.log.append({ type: "call.placed", runId: opts.runId, mode, status: res.status, ...(callSid ? { callSid } : {}) });
     return placed;

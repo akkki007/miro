@@ -1,5 +1,7 @@
+import { join } from "node:path";
 import { describe, expect, test } from "vitest";
-import { buildTirionArgs, buildTirionPrompt, DEFAULT_TIRION_MODEL, proposeFixWithTirion, runTirionProcess, tirionModelFromEnv } from "./tirionFixer.ts";
+import { SpendTracker } from "./budget.ts";
+import { buildTirionArgs, buildTirionPrompt, DEFAULT_TIRION_MODEL, parseTirionResult, proposeFixWithTirion, runTirionProcess, tirionModelFromEnv } from "./tirionFixer.ts";
 import type { Diagnosis } from "./detective.ts";
 import { tempDir } from "../runner/testHelpers.ts";
 
@@ -65,5 +67,37 @@ describe("Tirion fixer command line", () => {
     expect((await node(1)).trim()).toBe("edited");
     await expect(node(75)).rejects.toThrow();
     await expect(node(2)).rejects.toThrow();
+  });
+
+  test("parses Tirion --format result-json telemetry and records spend into SpendTracker", async () => {
+    const dir = tempDir("ns-tirion-json-");
+    const budget = new SpendTracker({ path: join(dir, "budget.json"), runId: "r-json", budgetUsd: 5 });
+    const raw = JSON.stringify({
+      session_id: "sess_abc123",
+      result: "Replaced sleep(25) with await service.connect().",
+      tool_calls: 4,
+      usage: { input_tokens: 9500, output_tokens: 420 },
+      cost_usd: 0.012,
+    });
+    expect(parseTirionResult(raw)).toMatchObject({
+      sessionId: "sess_abc123",
+      toolCalls: 4,
+      inputTokens: 9500,
+      outputTokens: 420,
+      costUsd: 0.012,
+    });
+
+    const proposal = await proposeFixWithTirion({
+      runId: "r-json",
+      repoDir: dir,
+      diagnosis,
+      attempt: 1,
+      budget,
+      getDiffFn: () => "--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1 +1 @@\n-old\n+new\n",
+      execFn: async () => raw,
+    });
+    expect(proposal.summary).toBe("Replaced sleep(25) with await service.connect().");
+    expect(budget.snapshot().spentUsd).toBeCloseTo(0.012, 4);
+    expect(budget.snapshot().calls).toBe(1);
   });
 });

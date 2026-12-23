@@ -1,11 +1,22 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import type { Logger } from "../tools/log.ts";
+import type { SpendTracker } from "./budget.ts";
 import type { Diagnosis } from "./detective.ts";
 import { branchNameFor, gitDiffInDir, type FixProposal } from "./fixer.ts";
 import { safeRepoPath } from "./repoTools.ts";
 
 const execFileAsync = promisify(execFile);
+
+export interface TirionResultEnvelope {
+  summary: string;
+  sessionId?: string;
+  toolCalls?: number;
+  inputTokens?: number;
+  outputTokens?: number;
+  costUsd?: number;
+  outcome?: string;
+}
 
 export interface TirionFixOptions {
   runId: string;
@@ -14,6 +25,7 @@ export interface TirionFixOptions {
   attempt: number;
   allowedFiles?: string[];
   previousRejectionReasons?: string[];
+  budget?: SpendTracker;
   log?: Logger;
   /** Tirion executable (default: `tirion`, or NIGHTSHIFT_TIRION_BIN). */
   tirionBin?: string;
@@ -36,15 +48,75 @@ const MAX_TIRION_SECONDS = 420;
  * The headless command line for one fix. Build mode with workspace access lets Tirion edit files in
  * the isolated workspace only. `fail-on-ask` makes a request for approval an error: an unattended
  * run has nobody to answer, and an error is retried by the Fixer's attempt loop.
+ * `--format result-json` returns session id, tool counts, and token usage in one structured object.
  */
 export function buildTirionArgs(prompt: string, timeoutMs: number): string[] {
   const seconds = Math.max(30, Math.min(MAX_TIRION_SECONDS, Math.floor(timeoutMs / 1000) - 15));
-  return ["--mode", "build", "--access", "workspace", "--prompt-permission-mode", "fail-on-ask", "--timeout", String(seconds), "--prompt", prompt];
+  return [
+    "--mode",
+    "build",
+    "--access",
+    "workspace",
+    "--prompt-permission-mode",
+    "fail-on-ask",
+    "--format",
+    "result-json",
+    "--timeout",
+    String(seconds),
+    "--prompt",
+    prompt,
+  ];
 }
 
 /** The model Tirion uses for a fix: TIRION_BUILD_BASE_MODEL, then NIGHTSHIFT_TIRION_MODEL, then the cheap default. */
 export function tirionModelFromEnv(env: NodeJS.ProcessEnv = process.env): string {
   return env.TIRION_BUILD_BASE_MODEL?.trim() || env.NIGHTSHIFT_TIRION_MODEL?.trim() || DEFAULT_TIRION_MODEL;
+}
+
+const num = (v: unknown): number | undefined => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
+const str = (v: unknown): string | undefined => (typeof v === "string" && v.trim() ? v.trim() : undefined);
+
+/**
+ * Parses Tirion's `--format result-json` stdout (or falls back cleanly to plain text).
+ * Handles both snake_case and camelCase keys across Tirion CLI versions.
+ */
+export function parseTirionResult(stdout: string): TirionResultEnvelope {
+  const trimmed = stdout.trim();
+  if (!trimmed) return { summary: "" };
+  const start = trimmed.lastIndexOf("\n{");
+  const candidate = start >= 0 ? trimmed.slice(start + 1) : trimmed;
+  if (candidate.startsWith("{") && candidate.endsWith("}")) {
+    try {
+      const obj = JSON.parse(candidate) as Record<string, unknown>;
+      const usage = (typeof obj.usage === "object" && obj.usage !== null ? obj.usage : {}) as Record<string, unknown>;
+      const tools = (typeof obj.tools === "object" && obj.tools !== null ? obj.tools : {}) as Record<string, unknown>;
+      const summary =
+        str(obj.result) ??
+        str(obj.summary) ??
+        str(obj.response) ??
+        str(obj.output) ??
+        str(obj.message) ??
+        trimmed.slice(-600);
+      const sessionId = str(obj.session_id) ?? str(obj.sessionId);
+      const toolCalls = num(obj.tool_calls) ?? num(obj.toolCalls) ?? num(tools.total);
+      const inputTokens = num(usage.input_tokens) ?? num(usage.inputTokens) ?? num(obj.input_tokens);
+      const outputTokens = num(usage.output_tokens) ?? num(usage.outputTokens) ?? num(obj.output_tokens);
+      const costUsd = num(obj.cost_usd) ?? num(obj.costUsd) ?? num(usage.cost_usd) ?? num(usage.costUsd);
+      const outcome = str(obj.outcome) ?? str(obj.status);
+      return {
+        summary: summary.slice(-600),
+        ...(sessionId ? { sessionId } : {}),
+        ...(toolCalls !== undefined ? { toolCalls } : {}),
+        ...(inputTokens !== undefined ? { inputTokens } : {}),
+        ...(outputTokens !== undefined ? { outputTokens } : {}),
+        ...(costUsd !== undefined ? { costUsd } : {}),
+        ...(outcome ? { outcome } : {}),
+      };
+    } catch {
+      // Plain text stdout: fall through.
+    }
+  }
+  return { summary: trimmed.slice(-600) };
 }
 
 /**
@@ -101,6 +173,8 @@ export function buildTirionPrompt(
  * Edits land in the isolated workspace; the Gatekeeper then enforces file scope and anti-cheat rules on the diff.
  */
 export async function proposeFixWithTirion(opts: TirionFixOptions): Promise<FixProposal> {
+  opts.budget?.assertWithinBudget();
+
   const testFile = opts.diagnosis.testId.split("::")[0] ?? "";
   const allowed = new Set<string>();
   for (const f of [testFile, ...opts.diagnosis.filesToEdit, ...(opts.allowedFiles ?? [])]) {
@@ -109,13 +183,24 @@ export async function proposeFixWithTirion(opts: TirionFixOptions): Promise<FixP
   const allowedFiles = [...allowed];
   const branchName = branchNameFor(opts.diagnosis.testId, opts.attempt);
   const bin = opts.tirionBin ?? process.env.NIGHTSHIFT_TIRION_BIN ?? "tirion";
+  const model = tirionModelFromEnv();
   const prompt = buildTirionPrompt(opts.diagnosis, opts.attempt, allowedFiles, opts.previousRejectionReasons ?? [], opts.sonarContext, opts.relatedTestIds);
 
-  opts.log?.append({ type: "fixer.start", runId: opts.runId, testId: opts.diagnosis.testId, attempt: opts.attempt, branchName, allowedFiles, backend: "tirion" });
+  opts.log?.append({ type: "fixer.start", runId: opts.runId, testId: opts.diagnosis.testId, attempt: opts.attempt, branchName, allowedFiles, backend: "tirion", model });
 
   const exec = opts.execFn ?? runTirionProcess;
   const timeoutMs = opts.timeoutMs ?? 10 * 60_000;
   const stdout = await exec(bin, buildTirionArgs(prompt, timeoutMs), opts.repoDir, timeoutMs);
+  const parsed = parseTirionResult(stdout);
+
+  if (opts.budget && (parsed.inputTokens !== undefined || parsed.outputTokens !== undefined || parsed.costUsd !== undefined)) {
+    opts.budget.record({
+      label: `tirion-fixer:${opts.diagnosis.testId}:attempt-${opts.attempt}`,
+      inputTokens: parsed.inputTokens,
+      outputTokens: parsed.outputTokens,
+      costUsd: parsed.costUsd,
+    });
+  }
 
   const diff = (opts.getDiffFn ?? gitDiffInDir)(opts.repoDir);
   const filesEdited = [...diff.matchAll(/^\+\+\+ b\/(.+)$/gm)].map((m) => m[1]);
@@ -128,6 +213,10 @@ export async function proposeFixWithTirion(opts: TirionFixOptions): Promise<FixP
     filesEdited,
     diffBytes: Buffer.byteLength(diff, "utf8"),
     backend: "tirion",
+    model,
+    ...(parsed.sessionId ? { sessionId: parsed.sessionId } : {}),
+    ...(parsed.toolCalls !== undefined ? { toolCalls: parsed.toolCalls } : {}),
+    ...(parsed.costUsd !== undefined ? { costUsd: parsed.costUsd } : {}),
   });
 
   return {
@@ -136,6 +225,6 @@ export async function proposeFixWithTirion(opts: TirionFixOptions): Promise<FixP
     branchName,
     filesEdited,
     diff,
-    summary: stdout.trim().slice(-600) || "Tirion applied a fix.",
+    summary: parsed.summary || "Tirion applied a fix.",
   };
 }
