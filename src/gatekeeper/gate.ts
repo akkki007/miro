@@ -5,6 +5,7 @@ import type { Logger } from "../tools/log.ts";
 import { checkDiffRules, type DiffRuleOptions, type GateViolation } from "./diffRules.ts";
 import { reviewFixIntent, type IntentReviewResult } from "./intentReview.ts";
 import { checkSonarGate, type SonarGateOptions, type SonarGateResult } from "./sonarGate.ts";
+import { reviewFixWithTirion, type TirionReviewOptions } from "./tirionReview.ts";
 
 export interface GateOptions {
   runId: string;
@@ -14,6 +15,8 @@ export interface GateOptions {
   diagnosis?: Diagnosis;
   diffRules?: DiffRuleOptions;
   reviewerProvider?: ModelProvider;
+  /** Optional read-only Tirion reviewer (`--mode plan`) instead of the Omega model reviewer. */
+  tirionReviewer?: Pick<TirionReviewOptions, "repoDir" | "tirionBin" | "timeoutMs" | "minConfidence" | "execFn">;
   budget?: SpendTracker;
   sonar?: SonarGateOptions;
   log?: Logger;
@@ -44,18 +47,29 @@ export async function evaluateGate(options: GateOptions): Promise<GateDecision> 
 
   // Only spend tokens on semantic intent review if deterministic anti-cheat rules pass.
   const intentReview =
-    diffResult.passed && options.reviewerProvider
-      ? await reviewFixIntent({
+    diffResult.passed && options.tirionReviewer
+      ? await reviewFixWithTirion({
           runId: options.runId,
           testId: options.testId,
           attempt: options.attempt,
           diff: options.diff,
           diagnosis: options.diagnosis,
-          provider: options.reviewerProvider,
           budget: options.budget,
           log: options.log,
+          ...options.tirionReviewer,
         })
-      : undefined;
+      : diffResult.passed && options.reviewerProvider
+        ? await reviewFixIntent({
+            runId: options.runId,
+            testId: options.testId,
+            attempt: options.attempt,
+            diff: options.diff,
+            diagnosis: options.diagnosis,
+            provider: options.reviewerProvider,
+            budget: options.budget,
+            log: options.log,
+          })
+        : undefined;
 
   const reasons: string[] = diffResult.violations.map((v) => `[${v.rule}] ${v.file ? `${v.file}: ` : ""}${v.message}`);
   if (intentReview && !intentReview.approved) {

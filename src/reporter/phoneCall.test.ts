@@ -110,8 +110,11 @@ describe("placing the call", () => {
     };
 
     const twoWay = await place("up", true);
-    expect(twoWay.form).toEqual({ To: OWNER, From: TWILIO_NUMBER, Url: "https://voice.example/voice/answer", Method: "POST" });
+    expect(twoWay.form).toMatchObject({ To: OWNER, From: TWILIO_NUMBER });
+    expect(twoWay.form.Url).toMatch(/^https:\/\/voice\.example\/voice\/answer\?t=[0-9a-f]{48}$/);
     expect(twoWay.state).toMatchObject({ state: "placed", mode: "two-way" });
+    // The per-call URL secret is stored with the call (so the voice server can check it) and never logged.
+    expect((twoWay.state as { token?: string }).token).toBe(new URL(twoWay.form.Url).searchParams.get("t"));
     expect(checked).toEqual(["https://voice.example/voice/health"]);
 
     const oneWay = await place("down", false);
