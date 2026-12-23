@@ -7,7 +7,8 @@
 //   node src/cli.ts report [<run-id>]
 //   node src/cli.ts call   [<run-id>] [--to <phone>] [--again]
 //   node src/cli.ts approve [<run-id>] [--by <name>] [--reject --reason <why>]
-// Shared options: --state-dir <dir> (default .nightshift), --log-dir <dir> (default runs), --reports-dir <dir> (default reports)
+// Shared options: --state-dir <dir> (default .nightshift), --log-dir <dir> (default runs), --reports-dir <dir> (default reports).
+// These folders must be inside the current folder (or the system's temp folder).
 import { existsSync, readdirSync } from "node:fs";
 import { basename, join } from "node:path";
 import { parseArgs } from "node:util";
@@ -28,10 +29,11 @@ import { alertConfigFromEnv } from "./reporter/webhook.ts";
 import { callConfigFromEnv } from "./reporter/phoneCall.ts";
 import { briefingAudioConfigFromEnv } from "./reporter/briefingAudio.ts";
 import { callNow } from "./workflow/callNow.ts";
-import { approveNightShift, resumeNightShift, startNightShift, type NightShiftResult } from "./workflow/nightshift.ts";
+import { approveNightShift, redactSecrets, resumeNightShift, startNightShift, type NightShiftResult } from "./workflow/nightshift.ts";
 import { approvalSentence } from "./reporter/morningReport.ts";
 import { userInfo } from "node:os";
 import { isShift, loadCycles, parseInterval, resumeShift, startShift, type ShiftResult } from "./workflow/shift.ts";
+import { workFolder } from "./tools/paths.ts";
 import { logSafe } from "./tools/text.ts";
 import config from "../nightshift.config.ts";
 
@@ -54,6 +56,7 @@ const USAGE = `Night Shift: finds, fixes, verifies and gate-checks flaky tests o
   nightshift doctor [--online]
 
 Shared options: --state-dir <dir> (default .nightshift), --log-dir <dir> (default runs), --reports-dir <dir> (default reports)
+These folders must be inside the current folder (or the system's temp folder).
 Without a run id, resume, status, report and call use the most recent run.
 Set NIGHTSHIFT_WEBHOOK_URL to post a Slack-compatible summary once a hunt's or shift's report is written.
 Set TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_FROM and NIGHTSHIFT_CALL_TO to phone the owner with a spoken
@@ -176,9 +179,10 @@ async function main(argv: string[]): Promise<number> {
 
   // A framework named in the config applies to every test run, including the verifier's; NIGHTSHIFT_RUNNER wins.
   if (config.runner !== "auto" && !process.env.NIGHTSHIFT_RUNNER) process.env.NIGHTSHIFT_RUNNER = config.runner;
-  const stateDir = values["state-dir"];
-  const reportsDir = values["reports-dir"];
-  const env: DetectionEnv = { stateDir, logDir: values["log-dir"], force: values.force };
+  const stateDir = workFolder(values["state-dir"], "state-dir");
+  const logDir = workFolder(values["log-dir"], "log-dir");
+  const reportsDir = workFolder(values["reports-dir"], "reports-dir");
+  const env: DetectionEnv = { stateDir, logDir, force: values.force };
   // NIGHTSHIFT_WEBHOOK_URL (optional): one Slack-compatible post when a hunt's or shift's report is written.
   const alert = alertConfigFromEnv(process.env);
   // TWILIO_* and NIGHTSHIFT_CALL_TO (optional): one Morning Call when a hunt's or shift's report is written.
@@ -232,7 +236,7 @@ async function main(argv: string[]): Promise<number> {
         runConfig,
         {
           stateDir,
-          logDir: values["log-dir"],
+          logDir,
           reportsDir,
           publishPrs: values["publish-prs"],
           publishIssue: values["publish-issue"],
@@ -265,7 +269,7 @@ async function main(argv: string[]): Promise<number> {
         { hours, intervalMs: parseInterval(values.interval) },
         {
           stateDir,
-          logDir: values["log-dir"],
+          logDir,
           reportsDir,
           publishPrs: values["publish-prs"],
           fixerBackend: fixerOption(values.fixer),
@@ -284,14 +288,14 @@ async function main(argv: string[]): Promise<number> {
       const runId = pickRun();
       if (isShift(stateDir, runId)) {
         return printShiftResult(
-          await resumeShift(runId, { stateDir, logDir: values["log-dir"], reportsDir, fixerBackend: fixerOption(values.fixer), force: values.force, alert, call, briefingAudio, prices, ...awake }),
+          await resumeShift(runId, { stateDir, logDir, reportsDir, fixerBackend: fixerOption(values.fixer), force: values.force, alert, call, briefingAudio, prices, ...awake }),
         );
       }
       const paths = runPaths(stateDir, runId);
       if (existsSync(join(paths.dir, "pipeline.json"))) {
         const result = await resumeNightShift(runId, {
           stateDir,
-          logDir: values["log-dir"],
+          logDir,
           reportsDir,
           fixerBackend: fixerOption(values.fixer),
           alert,
@@ -348,7 +352,7 @@ async function main(argv: string[]): Promise<number> {
       if (isShift(stateDir, runId)) throw new Error(`"${runId}" is a shift; shifts have no approval gate. Approve one of its hunts instead.`);
       const result = await approveNightShift(
         runId,
-        { stateDir, logDir: values["log-dir"], reportsDir, force: values.force },
+        { stateDir, logDir, reportsDir, force: values.force },
         { approved: !values.reject, by: values.by ?? userInfo().username, via: values.via === "web" ? "web" : "cli", ...(values.reason ? { reason: values.reason } : {}) },
       );
       if (result.status === "already_decided") {
@@ -360,8 +364,9 @@ async function main(argv: string[]): Promise<number> {
     case "call": {
       const runId = pickRun();
       const targetCall = values.to ? { ...call, to: values.to } : call;
-      const result = await callNow(runId, { stateDir, logDir: values["log-dir"], call: targetCall, again: values.again });
-      if (result.briefing) console.log(`Briefing for ${runId}:\n  ${logSafe(result.briefing)}\n`);
+      const result = await callNow(runId, { stateDir, logDir, call: targetCall, again: values.again });
+      // The command's own output for the person who ran it, not a log line. Anything like a key is masked.
+      if (result.briefing) process.stdout.write(`Briefing for ${runId}:\n  ${redactSecrets(logSafe(result.briefing))}\n\n`);
       if (result.state === "placed") {
         console.log(`Calling now (Twilio call ${logSafe(result.callSid ?? "placed")}). On a trial account, press any key when asked.`);
         return 0;

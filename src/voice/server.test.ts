@@ -76,6 +76,15 @@ describe("voice server", () => {
     expect((await post("/voice/answer", { CallSid: newSid(), Big: "x".repeat(20_000) })).status).toBe(413);
   });
 
+  test("prewarm refuses a run id that could leave the log folder", async () => {
+    const { base } = await voice(env, { geminiLive: { apiKey: "invalid-key-for-test", model: "gemini-3.8-live" } });
+    for (const runId of ["", "../escaped", "a/b"]) {
+      const res = await fetch(`${base}/voice/prewarm?runId=${encodeURIComponent(runId)}`, { method: "POST" });
+      expect(res.status).toBe(400);
+    }
+    expect(existsSync(join(env.logDir, "..", "escaped.jsonl"))).toBe(false);
+  });
+
   test("refuses requests Twilio did not sign, and calls Miro did not place", async () => {
     const { post, call } = await voice(env);
     const { CallSid } = call("night");

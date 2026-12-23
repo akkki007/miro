@@ -584,7 +584,8 @@ export function createVoiceServer(opts: VoiceServerOptions): Server {
     // Localhost-only prewarm so the Gemini 3.8 Live greeting WAV is ready BEFORE Twilio dials (<20ms /voice/answer).
     if (req.method === "POST" && url.pathname === "/voice/prewarm" && (req.socket.remoteAddress === "127.0.0.1" || req.socket.remoteAddress === "::1")) {
       const targetRunId = url.searchParams.get("runId") ?? "";
-      if (!opts.geminiLive || !targetRunId) return reply(400, "text/plain", "Missing geminiLive or runId");
+      // The run id becomes part of file names, so nothing like "../" may get through.
+      if (!opts.geminiLive || !SAFE_RUN_ID.test(targetRunId)) return reply(400, "text/plain", "Missing geminiLive or a valid runId");
       void (async () => {
         const log = createLogger(join(opts.logDir, `${targetRunId}.jsonl`), now);
         let briefing = "Last night's run is ready to discuss.";

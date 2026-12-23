@@ -98,6 +98,12 @@ export function callConfigFromEnv(procEnv: NodeJS.ProcessEnv): CallConfig {
   return { accountSid, authToken, from, to, voice: get("NIGHTSHIFT_CALL_VOICE") ?? DEFAULT_VOICE, ...(voiceUrl ? { voiceUrl } : {}) };
 }
 
+const EARLIER_CALL: Record<CallState["state"], string> = {
+  dialing: "already dialing",
+  placed: "already placed",
+  failed: "already failed",
+};
+
 /** True when the voice server answers through its public address. Never throws. */
 export async function voiceServerUp(url: string): Promise<boolean> {
   try {
@@ -180,7 +186,8 @@ export async function placeCallOnce(opts: {
   if (existsSync(opts.statePath)) {
     const earlier = readJson<CallState>(opts.statePath);
     opts.log.append({ type: "call.skipped", runId: opts.runId, reason: `already ${earlier.state} at ${earlier.at}` });
-    return { state: "skipped", reason: `already ${earlier.state}` };
+    // Fixed words, never text from the file: it also holds the call's secret token.
+    return { state: "skipped", reason: EARLIER_CALL[earlier.state] ?? "already called" };
   }
 
   const fail = (error: string, status?: number): CallState => {

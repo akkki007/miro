@@ -19,7 +19,8 @@ export interface SimpleWs {
 export function upgradeWebSocket(req: IncomingMessage, socket: Duplex, head: Buffer): SimpleWs | null {
   const key = req.headers["sec-websocket-key"];
   if (typeof key !== "string" || !key) return null;
-  const accept = createHash("sha1").update(key + WS_GUID).digest("base64");
+  // RFC 6455 section 4.2.2 fixes this handshake to SHA-1. It proves the server speaks WebSocket and protects nothing.
+  const accept = createHash("sha1").update(key + WS_GUID).digest("base64"); // NOSONAR: required by the protocol, not used for security
   const reqProto = req.headers["sec-websocket-protocol"];
   const protoLine =
     typeof reqProto === "string" && reqProto.trim()
