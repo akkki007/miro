@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { trimChar } from "../tools/text.ts";
 import { randomUUID } from "node:crypto";
 import { existsSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -178,12 +179,7 @@ export function loadCycles(stateDir: string, shiftId: string): CycleResult[] {
     .map((f) => readJson<CycleResult>(join(dir, f)));
 }
 
-const slug = (s: string) =>
-  s
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 60) || "fix";
+const slug = (s: string) => trimChar(s.toLowerCase().replace(/[^a-z0-9]+/g, "-"), "-").slice(0, 60) || "fix";
 
 const realSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 

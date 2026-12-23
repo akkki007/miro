@@ -10,6 +10,15 @@ describe("JUnit XML reader", () => {
     expect(parseAttributes(` name="add &amp; clear" time='0.5'`)).toEqual({ name: "add & clear", time: "0.5" });
   });
 
+  test("reads attributes with spaces around = and skips malformed ones", () => {
+    expect(parseAttributes(` a = "1" flag b=2 c="x=y 'z'" d="open`)).toEqual({ a: "1", c: "x=y 'z'" });
+    expect(parseAttributes(` xml:lang="en" file.name='t.py' e=`)).toEqual({ "xml:lang": "en", "file.name": "t.py" });
+  });
+
+  test("stays fast on a long tag without values", () => {
+    expect(parseAttributes(`${"a".repeat(100_000)} ${"b ".repeat(50_000)}`)).toEqual({});
+  });
+
   test("maps failure and error to failed, skipped to skipped, and the rest to passed", () => {
     const cases = parseJUnitXml(`<testsuite>
       <testcase classname="a" name="ok" time="0.25"/>

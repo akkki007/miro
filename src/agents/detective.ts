@@ -1,4 +1,5 @@
 import { agent, runAgent, type ModelProvider } from "@future-agi/omega-core";
+import { fencedBlock } from "../tools/text.ts";
 import type { FlakinessStat } from "../tools/flakiness.ts";
 import type { Logger } from "../tools/log.ts";
 import type { SpendTracker } from "./budget.ts";
@@ -65,8 +66,7 @@ Your job is to diagnose the exact root cause of a flaky test using ONLY the read
 
 function extractJsonObject(text: string): unknown {
   const trimmed = text.trim();
-  const fenced = /```(?:json)?\s*([\s\S]*?)```/i.exec(trimmed);
-  const candidate = fenced ? fenced[1].trim() : trimmed;
+  const candidate = fencedBlock(trimmed) ?? trimmed;
   const start = candidate.indexOf("{");
   const end = candidate.lastIndexOf("}");
   if (start === -1 || end === -1 || end <= start) {

@@ -1,4 +1,5 @@
 import { callConfigFromEnv, callEnabled, checkAccountSid, checkPhoneNumber, parsePhoneList, twilioAuth, type CallConfig } from "../reporter/phoneCall.ts";
+import { trimEndChar } from "./text.ts";
 import { GIT, GH, findExecutable } from "./binaries.ts";
 import { voiceConfigFromEnv } from "../voice/config.ts";
 
@@ -154,7 +155,8 @@ export async function runDoctor(opts: DoctorOptions = {}): Promise<DoctorCheck[]
       checks.push({ name: "Model API access", status: "warn", detail: "not checked because no usable model API key is set" });
     } else {
       const defaultUrl = hasOpenRouter ? OPENROUTER_URL : hasOpenAI ? OPENAI_URL : OPENROUTER_URL;
-      const baseUrl = (env.OPENROUTER_BASE_URL ?? env.OPENAI_BASE_URL ?? env.OMEGA_MODEL_BASE_URL ?? defaultUrl).replace(/\/+$/, "");
+      const rawBaseUrl = env.OPENROUTER_BASE_URL ?? env.OPENAI_BASE_URL ?? env.OMEGA_MODEL_BASE_URL ?? defaultUrl;
+      const baseUrl = trimEndChar(rawBaseUrl, "/");
       const model = env.NIGHTSHIFT_FIXER_MODEL ?? env.OMEGA_MODEL ?? (hasOpenRouter ? "anthropic/claude-sonnet-4" : "gpt-6-luna");
       try {
         const response = await (opts.fetchFn ?? fetch)(`${baseUrl}/models/${encodeURIComponent(model)}`, {

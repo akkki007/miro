@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { trimChar } from "../tools/text.ts";
 import { agent, runAgent, type ModelProvider } from "@future-agi/omega-core";
 import { GIT } from "../tools/binaries.ts";
 import type { Logger } from "../tools/log.ts";
@@ -46,11 +47,7 @@ Rules:
 
 /** Deterministic, git-safe branch name: `nightshift/<slug>-<attempt>`. */
 export function branchNameFor(testId: string, attempt: number): string {
-  const slug = testId
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 48);
+  const slug = trimChar(testId.toLowerCase().replace(/[^a-z0-9]+/g, "-"), "-").slice(0, 48);
   return `nightshift/${slug || "flaky-test"}-${attempt}`;
 }
 

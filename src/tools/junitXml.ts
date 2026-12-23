@@ -28,8 +28,38 @@ export function decodeXml(text: string): string {
 /** Attributes of one start tag, e.g. ` name="a" time="0.1"`. */
 export function parseAttributes(tag: string): Record<string, string> {
   const attrs: Record<string, string> = {};
-  const pattern = /([\w:.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
-  for (const m of tag.matchAll(pattern)) attrs[m[1]!] = decodeXml(m[2] ?? m[3] ?? "");
+  const isNameChar = (c: string | undefined) => c !== undefined && /[\w:.-]/.test(c);
+  const isSpace = (c: string | undefined) => c !== undefined && /\s/.test(c);
+  let i = 0;
+  // A plain scan (name, `=`, quoted value) so long tags never cause backtracking.
+  while (i < tag.length) {
+    if (!isNameChar(tag[i])) {
+      i++;
+      continue;
+    }
+    let j = i;
+    while (isNameChar(tag[j])) j++;
+    const name = tag.slice(i, j);
+    while (isSpace(tag[j])) j++;
+    if (tag[j] !== "=") {
+      i = j;
+      continue;
+    }
+    j++;
+    while (isSpace(tag[j])) j++;
+    const quote = tag[j];
+    if (quote !== '"' && quote !== "'") {
+      i = j;
+      continue;
+    }
+    const close = tag.indexOf(quote, j + 1);
+    if (close < 0) {
+      i = j + 1;
+      continue;
+    }
+    attrs[name] = decodeXml(tag.slice(j + 1, close));
+    i = close + 1;
+  }
   return attrs;
 }
 

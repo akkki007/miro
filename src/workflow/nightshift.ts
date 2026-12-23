@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { trimChar } from "../tools/text.ts";
 import { randomUUID } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
@@ -244,12 +245,7 @@ function outcomeBase(flakyTest: FlakinessStat, failingSeeds: number[]) {
   };
 }
 
-const slug = (s: string) =>
-  s
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 40) || "test";
+const slug = (s: string) => trimChar(s.toLowerCase().replace(/[^a-z0-9]+/g, "-"), "-").slice(0, 40) || "test";
 
 const testFileOf = (testId: string) => testId.split("::")[0] ?? "";
 /** Per-test state files are named by the test's position in summary.flaky, as before grouping existed. */

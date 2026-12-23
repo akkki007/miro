@@ -1,4 +1,5 @@
 import { agent, runAgent, type ModelProvider } from "@future-agi/omega-core";
+import { fencedBlock } from "../tools/text.ts";
 import type { SpendTracker } from "../agents/budget.ts";
 import type { Diagnosis } from "../agents/detective.ts";
 import type { Logger } from "../tools/log.ts";
@@ -58,8 +59,7 @@ Respond with ONLY a valid JSON object matching this exact schema (no markdown fe
 
 function extractJson(text: string): unknown {
   const trimmed = text.trim();
-  const fenced = /```(?:json)?\s*([\s\S]*?)```/i.exec(trimmed);
-  const candidate = fenced ? fenced[1].trim() : trimmed;
+  const candidate = fencedBlock(trimmed) ?? trimmed;
   const start = candidate.indexOf("{");
   const end = candidate.lastIndexOf("}");
   if (start === -1 || end === -1 || end <= start) {

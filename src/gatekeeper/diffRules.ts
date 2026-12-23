@@ -183,12 +183,19 @@ function countMatches(lines: string[], patterns: RegExp[]): number {
   return count;
 }
 
+/** A line that is only a number with an optional trailing comma (`  45,`), as its number. */
+function standaloneNumber(line: string): number | undefined {
+  let t = line.trim();
+  if (t.endsWith(",")) t = t.slice(0, -1).trimEnd();
+  return /^\d+$/.test(t) ? Number(t) : undefined;
+}
+
 function extractStandaloneNumbers(lines: string[]): number[] {
   const nums: number[] = [];
   for (const line of lines) {
     // Matches trailing timeout arg like `  45,` or `}, 500);` or `{ timeout: 500 }`
-    const standalone = /^\s*(\d+)\s*,?\s*$/.exec(line);
-    if (standalone) nums.push(Number(standalone[1]));
+    const standalone = standaloneNumber(line);
+    if (standalone !== undefined) nums.push(standalone);
     const inlineArg = /\}\s*,\s*(\d+)\s*\)/.exec(line);
     if (inlineArg) nums.push(Number(inlineArg[1]));
     const optTimeout = /\btimeout\s*:\s*(\d+)/.exec(line);

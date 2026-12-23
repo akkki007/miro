@@ -1,4 +1,5 @@
 import type { SpendTracker } from "../agents/budget.ts";
+import { fencedBlock } from "../tools/text.ts";
 import type { Diagnosis } from "../agents/detective.ts";
 import { parseTirionResult, runTirionProcess, tirionModelFromEnv, type TirionFixOptions } from "../agents/tirionFixer.ts";
 import type { Logger } from "../tools/log.ts";
@@ -59,8 +60,7 @@ export function buildTirionReviewPrompt(testId: string, attempt: number, diff: s
 
 function extractReviewJson(text: string): Record<string, unknown> {
   const trimmed = text.trim();
-  const fenced = /```(?:json)?\s*([\s\S]*?)```/i.exec(trimmed);
-  const candidate = fenced ? fenced[1].trim() : trimmed;
+  const candidate = fencedBlock(trimmed) ?? trimmed;
   const start = candidate.indexOf("{");
   const end = candidate.lastIndexOf("}");
   if (start === -1 || end === -1 || end <= start) {

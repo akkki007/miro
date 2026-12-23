@@ -17,7 +17,7 @@ const pipeline = json(join(RUN, "pipeline.json"));
 const summary = json(join(RUN, "summary.json"));
 const budget = json(join(RUN, "budget.json"));
 const outcomes = readdirSync(join(RUN, "outcomes"))
-  .sort()
+  .sort((a, b) => a.localeCompare(b))
   .map((f) => json(join(RUN, "outcomes", f)));
 
 const log = readFileSync(LOG, "utf8");

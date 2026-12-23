@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { trimChar } from "../tools/text.ts";
 import { existsSync, mkdirSync, readdirSync, statSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { promisify } from "node:util";
@@ -27,12 +28,7 @@ export interface RepoRecord {
 const GIT_URL = /^https:\/\/[a-z0-9.-]+\/[\w.~-]+\/[\w.~-]+?(\.git)?\/?$/i;
 
 export const slugify = (s: string): string =>
-  s
-    .toLowerCase()
-    .replace(/\.git$/, "")
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 40) || "repo";
+  trimChar(s.toLowerCase().replace(/\.git$/, "").replace(/[^a-z0-9]+/g, "-"), "-").slice(0, 40) || "repo";
 
 const TEST_FILE_NAMES: Record<RunnerName, RegExp> = {
   vitest: /\.(?:test|spec)\.[cm]?[jt]sx?$/,
