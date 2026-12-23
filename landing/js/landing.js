@@ -216,12 +216,13 @@ tourBtns.forEach((b) => b.addEventListener("click", () => tourRot.set(+b.dataset
 // ---------- The Morning Call ----------
 
 // The briefing for shift overnight-2, word for word as shiftBriefing() in src/reporter/voiceBriefing.ts
-// builds it from that shift's files: 10 of 10 cycles, 1 test still flaky, 6 fixed, no saving estimate.
+// builds it from that shift's files (checked against callNow's briefingFor on the shift's own state).
 const BRIEFING = [
   "Good morning. This is Miro with your night shift report.",
   "I worked through 10 of 10 check cycles overnight.",
   "One test is still flaky: the jobs test.",
   "I fixed and verified 6 flaky tests. Nothing was merged; the fixes are waiting for your review.",
+  "By my estimate, that means about 285 fewer red builds a month.",
   "The full report is in the Miro app. Have a good day.",
 ];
 const KEYS = {
